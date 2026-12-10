@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1f2937">
+<meta name="theme-color" content="#111827">
 <title>Time Log</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
@@ -11,60 +11,112 @@
 <style>
   :root { --bg:#111827; --card:#1f2937; --line:#374151; --text:#f3f4f6; --dim:#9ca3af; --accent:#60a5fa; --danger:#f87171; }
   * { box-sizing:border-box; }
+  html, body { height:100%; }
   body { margin:0; font:16px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); }
-  main { max-width:640px; margin:0 auto; padding:16px 16px 40px; }
-  form#add { display:flex; gap:8px; position:sticky; top:0; background:var(--bg); padding:8px 0; z-index:1; }
-  input, button { font:inherit; color:inherit; }
-  input { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; width:100%; }
+  input, button, select { font:inherit; color:inherit; }
+  input, select { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
   input:focus { outline:2px solid var(--accent); border-color:transparent; }
-  button { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; cursor:pointer; white-space:nowrap; }
+  button { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 16px; cursor:pointer; white-space:nowrap; }
   button.primary { background:var(--accent); color:#0b1220; border:none; font-weight:600; }
   button.danger { color:var(--danger); }
-  .day { display:flex; align-items:center; justify-content:space-between; margin:12px 0 4px; }
+  button.on { outline:2px solid var(--accent); }
+
+  /* Main screen: one centered row */
+  #home { min-height:100%; display:flex; align-items:center; justify-content:center; padding:16px; transition:min-height .2s; }
+  body.open #home { min-height:auto; padding-top:24px; }
+  form#add { display:flex; gap:8px; width:100%; max-width:640px; }
+  form#add input { flex:1; min-width:0; }
+  form#add button { width:56px; padding:0; }
+  form#add button.primary { width:auto; padding:0 20px; }
+  #menuBtn { font-size:20px; }
+
+  /* Menu panel (hidden until toggled) */
+  #panel { display:none; max-width:640px; margin:0 auto; padding:0 16px 40px; }
+  body.open #panel { display:block; }
+  .tabs { display:flex; gap:8px; margin:8px 0 16px; }
+  .tabs button { flex:1; }
+  .section { display:none; }
+  .section.show { display:block; }
+  .dim { color:var(--dim); font-size:14px; }
+  .day { display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; }
   .day h2 { font-size:17px; margin:0; }
-  .day button { padding:6px 12px; }
+  .day button { padding:6px 14px; }
   ul { list-style:none; padding:0; margin:0; }
   li.entry { display:grid; grid-template-columns:56px 1fr auto; gap:10px; padding:12px 4px; border-bottom:1px solid var(--line); cursor:pointer; }
-  li.entry .t { color:var(--dim); font-variant-numeric:tabular-nums; }
-  li.entry .d { color:var(--dim); font-size:14px; font-variant-numeric:tabular-nums; }
+  li.entry .t, li.entry .d { color:var(--dim); font-variant-numeric:tabular-nums; }
+  li.entry .d { font-size:14px; }
   li.entry.live .d { color:var(--accent); }
   li.edit { padding:12px 4px; border-bottom:1px solid var(--line); display:grid; gap:8px; }
   li.edit .row { display:flex; gap:8px; flex-wrap:wrap; }
-  .empty { color:var(--dim); padding:16px 4px; }
-  .total { color:var(--dim); font-size:14px; margin-top:8px; }
-  footer { margin-top:28px; display:flex; gap:8px; flex-wrap:wrap; }
-  footer .note { color:var(--dim); font-size:13px; width:100%; }
+  li.edit input { padding:10px; }
+  .grid { display:grid; gap:10px; }
+  .choices { display:flex; flex-wrap:wrap; gap:8px; }
+  .dates { display:none; gap:8px; flex-wrap:wrap; }
+  .dates.show { display:flex; }
+  .dates label { display:grid; gap:4px; flex:1; }
+  .row2 { display:flex; gap:8px; }
+  .row2 button { flex:1; }
+  h3 { font-size:15px; margin:18px 0 8px; color:var(--dim); font-weight:500; }
 </style>
 </head>
 <body>
-<main>
+<div id="home">
   <form id="add" autocomplete="off">
+    <button type="button" id="menuBtn" aria-label="Menu">&#9776;</button>
     <input id="text" placeholder="What are you doing now?" enterkeyhint="done" autofocus>
-    <button class="primary" type="submit">Log</button>
+    <button class="primary" type="submit" id="logBtn">Log</button>
   </form>
+</div>
 
-  <div class="day">
-    <button id="prev" aria-label="Previous day">&larr;</button>
-    <h2 id="dayLabel"></h2>
-    <button id="next" aria-label="Next day">&rarr;</button>
+<div id="panel">
+  <div class="tabs">
+    <button id="tabHistory" class="on">History</button>
+    <button id="tabExport">Export / Import</button>
   </div>
-  <ul id="list"></ul>
-  <div class="total" id="total"></div>
 
-  <footer>
-    <button id="csv">Export CSV</button>
-    <button id="json">Export JSON</button>
-    <button id="importBtn">Import JSON</button>
+  <div id="history" class="section show">
+    <div class="day">
+      <button id="prev" aria-label="Previous day">&larr;</button>
+      <h2 id="dayLabel"></h2>
+      <button id="next" aria-label="Next day">&rarr;</button>
+    </div>
+    <ul id="list"></ul>
+    <p class="dim" id="total"></p>
+    <p class="dim">Tap an entry to fix its text or time, or to delete it.</p>
+  </div>
+
+  <div id="export" class="section grid">
+    <h3>Which dates?</h3>
+    <div class="choices" id="ranges">
+      <button data-r="today" class="on">Today</button>
+      <button data-r="week">Past 7 days</button>
+      <button data-r="month">Past 30 days</button>
+      <button data-r="all">Everything</button>
+      <button data-r="custom">Pick dates</button>
+    </div>
+    <div class="dates" id="dates">
+      <label class="dim">From <input type="date" id="from"></label>
+      <label class="dim">To <input type="date" id="to"></label>
+    </div>
+    <p class="dim" id="rangeInfo"></p>
+    <h3>Save as</h3>
+    <div class="row2">
+      <button class="primary" id="csv">CSV (spreadsheet)</button>
+      <button class="primary" id="json">JSON (for Claude)</button>
+    </div>
+    <h3>Bring in a log from another device</h3>
+    <button id="importBtn">Import a JSON export</button>
     <input id="importFile" type="file" accept=".json,application/json" hidden>
-    <div class="note">Tap an entry to fix its time or text. Each entry lasts until the next one. Data stays on this device only.</div>
-  </footer>
-</main>
+    <p class="dim" id="importInfo"></p>
+  </div>
+</div>
 
 <script>
 const KEY = 'timelog.entries.v1';
 let entries = load();          // [{id, ts (ms), text}]
 let viewDay = startOfDay(Date.now());
 let editingId = null;
+let range = 'today';
 
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } }
 function save() { entries.sort((a,b) => a.ts - b.ts); localStorage.setItem(KEY, JSON.stringify(entries)); }
@@ -76,69 +128,112 @@ function localISO(ms) { const d = new Date(ms); return d.getFullYear()+'-'+pad(d
 function dur(ms) { const m = Math.round(ms/60000); if (m < 60) return m+'m'; return Math.floor(m/60)+'h '+pad(m%60)+'m'; }
 function esc(s) { return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function nextTs(i) { return i+1 < entries.length ? entries[i+1].ts : null; }
+const $ = id => document.getElementById(id);
 
-function render() {
+/* ---------- Logging ---------- */
+$('add').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const inp = $('text'), text = inp.value.trim();
+  if (!text) return;
+  entries.push({ id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts: Date.now(), text });
+  save(); inp.value = ''; inp.focus();
+  const b = $('logBtn'); b.textContent = '✓'; setTimeout(() => b.textContent = 'Log', 900);
+  viewDay = startOfDay(Date.now()); editingId = null; renderHistory(); renderRange();
+});
+
+/* ---------- Menu toggle ---------- */
+$('menuBtn').onclick = () => {
+  document.body.classList.toggle('open');
+  $('menuBtn').classList.toggle('on', document.body.classList.contains('open'));
+  if (document.body.classList.contains('open')) { renderHistory(); renderRange(); }
+};
+function showTab(name) {
+  $('history').classList.toggle('show', name === 'history');
+  $('export').classList.toggle('show', name === 'export');
+  $('tabHistory').classList.toggle('on', name === 'history');
+  $('tabExport').classList.toggle('on', name === 'export');
+}
+$('tabHistory').onclick = () => showTab('history');
+$('tabExport').onclick = () => showTab('export');
+
+/* ---------- History ---------- */
+function renderHistory() {
   const today = startOfDay(Date.now());
-  const label = viewDay === today ? 'Today' : viewDay === addDays(today,-1) ? 'Yesterday'
+  $('dayLabel').textContent = viewDay === today ? 'Today' : viewDay === addDays(today,-1) ? 'Yesterday'
     : new Date(viewDay).toLocaleDateString(undefined, {weekday:'short', day:'numeric', month:'short', year:'numeric'});
-  document.getElementById('dayLabel').textContent = label;
-  document.getElementById('next').disabled = viewDay >= today;
-
+  $('next').disabled = viewDay >= today;
   const end = addDays(viewDay, 1);
-  const list = document.getElementById('list');
   let html = '', tracked = 0;
   entries.forEach((e, i) => {
     if (e.ts < viewDay || e.ts >= end) return;
     const n = nextTs(i), live = n === null;
-    const span = (n ?? Date.now()) - e.ts;
     tracked += Math.min(n ?? Date.now(), end) - e.ts;
     if (e.id === editingId) {
       html += `<li class="edit" data-id="${e.id}">
         <input type="text" class="et" value="${esc(e.text)}">
-        <div class="row"><input type="datetime-local" class="ed" step="60" value="${localISO(e.ts).slice(0,16)}" style="width:auto;flex:1">
+        <div class="row"><input type="datetime-local" class="ed" step="60" value="${localISO(e.ts).slice(0,16)}" style="flex:1">
         <button class="primary" data-act="save">Save</button><button data-act="cancel">Cancel</button><button class="danger" data-act="del">Delete</button></div></li>`;
     } else {
-      html += `<li class="entry${live?' live':''}" data-id="${e.id}"><span class="t">${hhmm(e.ts)}</span><span>${esc(e.text)}</span><span class="d">${live?'now · ':''}${dur(span)}</span></li>`;
+      html += `<li class="entry${live?' live':''}" data-id="${e.id}"><span class="t">${hhmm(e.ts)}</span><span>${esc(e.text)}</span><span class="d">${live?'now · ':''}${dur((n ?? Date.now()) - e.ts)}</span></li>`;
     }
   });
-  list.innerHTML = html || '<li class="empty">Nothing logged this day.</li>';
-  document.getElementById('total').textContent = tracked ? 'Tracked this day: '+dur(tracked) : '';
+  $('list').innerHTML = html || '<li class="dim" style="padding:12px 4px">Nothing logged.</li>';
+  $('total').textContent = tracked ? 'Tracked: '+dur(tracked) : '';
 }
-
-document.getElementById('add').addEventListener('submit', ev => {
-  ev.preventDefault();
-  const inp = document.getElementById('text'), text = inp.value.trim();
-  if (!text) return;
-  entries.push({ id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts: Date.now(), text });
-  save(); inp.value = ''; viewDay = startOfDay(Date.now()); editingId = null; render();
-});
-
-document.getElementById('list').addEventListener('click', ev => {
+$('list').addEventListener('click', ev => {
   const li = ev.target.closest('li[data-id]'); if (!li) return;
   const id = li.dataset.id, act = ev.target.dataset.act;
-  if (li.classList.contains('entry')) { editingId = id; render(); return; }
+  if (li.classList.contains('entry')) { editingId = id; renderHistory(); return; }
   if (!act) return;
   const e = entries.find(x => x.id === id);
   if (act === 'save') {
     const t = li.querySelector('.et').value.trim(), d = new Date(li.querySelector('.ed').value).getTime();
     if (t) e.text = t;
-    if (!isNaN(d)) e.ts = d + (e.ts % 60000);   // keep original seconds
+    if (!isNaN(d)) e.ts = d + (e.ts % 60000);
     save(); viewDay = startOfDay(e.ts);
   } else if (act === 'del') {
     entries = entries.filter(x => x.id !== id); save();
   }
-  editingId = null; render();
+  editingId = null; renderHistory();
 });
+$('prev').onclick = () => { viewDay = addDays(viewDay,-1); editingId = null; renderHistory(); };
+$('next').onclick = () => { viewDay = addDays(viewDay, 1); editingId = null; renderHistory(); };
 
-document.getElementById('prev').onclick = () => { viewDay = addDays(viewDay,-1); editingId = null; render(); };
-document.getElementById('next').onclick = () => { viewDay = addDays(viewDay, 1); editingId = null; render(); };
-
-function rows() {
-  return entries.map((e, i) => {
-    const n = nextTs(i);
-    return { start: localISO(e.ts), end: n ? localISO(n) : '', minutes: n ? Math.round((n-e.ts)/60000) : '', activity: e.text };
-  });
+/* ---------- Export / Import ---------- */
+const dateVal = ms => localISO(ms).slice(0,10);
+$('to').value = dateVal(Date.now()); $('from').value = dateVal(addDays(Date.now(), -7));
+function rangeBounds() {
+  const today = startOfDay(Date.now()), tomorrow = addDays(today, 1);
+  switch (range) {
+    case 'today': return [today, tomorrow];
+    case 'week':  return [addDays(today,-6), tomorrow];
+    case 'month': return [addDays(today,-29), tomorrow];
+    case 'all':   return [0, Infinity];
+    case 'custom': {
+      const f = new Date($('from').value+'T00:00').getTime(), t = new Date($('to').value+'T00:00').getTime();
+      return [isNaN(f) ? 0 : f, isNaN(t) ? Infinity : addDays(t,1)];
+    }
+  }
 }
+function rangeRows() {
+  const [a, b] = rangeBounds();
+  const out = [];
+  entries.forEach((e, i) => {
+    if (e.ts < a || e.ts >= b) return;
+    const n = nextTs(i);
+    out.push({ start: localISO(e.ts), end: n ? localISO(n) : '', minutes: n ? Math.round((n-e.ts)/60000) : '', activity: e.text });
+  });
+  return out;
+}
+function renderRange() {
+  $('dates').classList.toggle('show', range === 'custom');
+  document.querySelectorAll('#ranges button').forEach(b => b.classList.toggle('on', b.dataset.r === range));
+  const n = rangeRows().length;
+  $('rangeInfo').textContent = n === 1 ? '1 entry' : n + ' entries';
+}
+$('ranges').addEventListener('click', ev => { const r = ev.target.dataset.r; if (r) { range = r; renderRange(); } });
+$('from').onchange = $('to').onchange = renderRange;
+
 async function download(name, type, content) {
   const file = new File([content], name, { type });
   if (navigator.canShare && navigator.canShare({ files:[file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
@@ -147,35 +242,38 @@ async function download(name, type, content) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-const stamp = () => localISO(Date.now()).slice(0,10);
-document.getElementById('csv').onclick = () => {
+function fileStem() {
+  const [a, b] = rangeBounds();
+  if (range === 'all') return 'timelog-all-' + dateVal(Date.now());
+  const last = dateVal(b - 1), first = dateVal(a);
+  return 'timelog-' + (first === last ? first : first + '_to_' + last);
+}
+$('csv').onclick = () => {
   const q = v => /[",\n]/.test(String(v)) ? '"'+String(v).replace(/"/g,'""')+'"' : v;
-  const csv = ['start,end,minutes,activity', ...rows().map(r => [r.start, r.end, r.minutes, r.activity].map(q).join(','))].join('\n');
-  download(`timelog-${stamp()}.csv`, 'text/csv', csv);
+  const csv = ['start,end,minutes,activity', ...rangeRows().map(r => [r.start, r.end, r.minutes, r.activity].map(q).join(','))].join('\n');
+  download(fileStem()+'.csv', 'text/csv', csv);
 };
-document.getElementById('json').onclick = () => {
+$('json').onclick = () => {
+  const [a, b] = rangeBounds();
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  download(`timelog-${stamp()}.json`, 'application/json', JSON.stringify({ timezone: tz, exported: localISO(Date.now()), entries: rows(), raw: entries }, null, 1));
+  const raw = entries.filter(e => e.ts >= a && e.ts < b);
+  download(fileStem()+'.json', 'application/json', JSON.stringify({ timezone: tz, exported: localISO(Date.now()), entries: rangeRows(), raw }, null, 1));
 };
-document.getElementById('importBtn').onclick = () => document.getElementById('importFile').click();
-document.getElementById('importFile').onchange = async ev => {
+$('importBtn').onclick = () => $('importFile').click();
+$('importFile').onchange = async ev => {
   const f = ev.target.files[0]; if (!f) return;
   try {
     const data = JSON.parse(await f.text()), raw = Array.isArray(data) ? data : data.raw;
     const have = new Set(entries.map(e => e.id));
     let added = 0;
     for (const e of raw || []) if (e && e.id && typeof e.ts === 'number' && typeof e.text === 'string' && !have.has(e.id)) { entries.push({id:e.id, ts:e.ts, text:e.text}); added++; }
-    save(); render();
-    document.getElementById('total').textContent = `Imported ${added} new entries.`;
-  } catch { document.getElementById('total').textContent = 'That file is not a Time Log JSON export.'; }
+    save(); renderHistory(); renderRange();
+    $('importInfo').textContent = `Added ${added} new entries.`;
+  } catch { $('importInfo').textContent = 'That file is not a Time Log JSON export.'; }
   ev.target.value = '';
 };
 
-// Refresh the running duration every 30s
-setInterval(() => { if (!editingId) render(); }, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !editingId) render(); });
-
-render();
+setInterval(() => { if (document.body.classList.contains('open') && !editingId) renderHistory(); }, 30000);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
