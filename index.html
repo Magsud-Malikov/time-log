@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f2937">
+<title>Time Log</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root { --bg:#111827; --card:#1f2937; --line:#374151; --text:#f3f4f6; --dim:#9ca3af; --accent:#60a5fa; --danger:#f87171; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:640px; margin:0 auto; padding:16px 16px 40px; }
+  form#add { display:flex; gap:8px; position:sticky; top:0; background:var(--bg); padding:8px 0; z-index:1; }
+  input, button { font:inherit; color:inherit; }
+  input { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; width:100%; }
+  input:focus { outline:2px solid var(--accent); border-color:transparent; }
+  button { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; cursor:pointer; white-space:nowrap; }
+  button.primary { background:var(--accent); color:#0b1220; border:none; font-weight:600; }
+  button.danger { color:var(--danger); }
+  .day { display:flex; align-items:center; justify-content:space-between; margin:12px 0 4px; }
+  .day h2 { font-size:17px; margin:0; }
+  .day button { padding:6px 12px; }
+  ul { list-style:none; padding:0; margin:0; }
+  li.entry { display:grid; grid-template-columns:56px 1fr auto; gap:10px; padding:12px 4px; border-bottom:1px solid var(--line); cursor:pointer; }
+  li.entry .t { color:var(--dim); font-variant-numeric:tabular-nums; }
+  li.entry .d { color:var(--dim); font-size:14px; font-variant-numeric:tabular-nums; }
+  li.entry.live .d { color:var(--accent); }
+  li.edit { padding:12px 4px; border-bottom:1px solid var(--line); display:grid; gap:8px; }
+  li.edit .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .empty { color:var(--dim); padding:16px 4px; }
+  .total { color:var(--dim); font-size:14px; margin-top:8px; }
+  footer { margin-top:28px; display:flex; gap:8px; flex-wrap:wrap; }
+  footer .note { color:var(--dim); font-size:13px; width:100%; }
+</style>
+</head>
+<body>
+<main>
+  <form id="add" autocomplete="off">
+    <input id="text" placeholder="What are you doing now?" enterkeyhint="done" autofocus>
+    <button class="primary" type="submit">Log</button>
+  </form>
+
+  <div class="day">
+    <button id="prev" aria-label="Previous day">&larr;</button>
+    <h2 id="dayLabel"></h2>
+    <button id="next" aria-label="Next day">&rarr;</button>
+  </div>
+  <ul id="list"></ul>
+  <div class="total" id="total"></div>
+
+  <footer>
+    <button id="csv">Export CSV</button>
+    <button id="json">Export JSON</button>
+    <button id="importBtn">Import JSON</button>
+    <input id="importFile" type="file" accept=".json,application/json" hidden>
+    <div class="note">Tap an entry to fix its time or text. Each entry lasts until the next one. Data stays on this device only.</div>
+  </footer>
+</main>
+
+<script>
+const KEY = 'timelog.entries.v1';
+let entries = load();          // [{id, ts (ms), text}]
+let viewDay = startOfDay(Date.now());
+let editingId = null;
+
+function load() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } }
+function save() { entries.sort((a,b) => a.ts - b.ts); localStorage.setItem(KEY, JSON.stringify(entries)); }
+function startOfDay(ms) { const d = new Date(ms); d.setHours(0,0,0,0); return d.getTime(); }
+function addDays(ms, n) { const d = new Date(ms); d.setDate(d.getDate()+n); return startOfDay(d.getTime()); }
+const pad = n => String(n).padStart(2,'0');
+function hhmm(ms) { const d = new Date(ms); return pad(d.getHours())+':'+pad(d.getMinutes()); }
+function localISO(ms) { const d = new Date(ms); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds()); }
+function dur(ms) { const m = Math.round(ms/60000); if (m < 60) return m+'m'; return Math.floor(m/60)+'h '+pad(m%60)+'m'; }
+function esc(s) { return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function nextTs(i) { return i+1 < entries.length ? entries[i+1].ts : null; }
+
+function render() {
+  const today = startOfDay(Date.now());
+  const label = viewDay === today ? 'Today' : viewDay === addDays(today,-1) ? 'Yesterday'
+    : new Date(viewDay).toLocaleDateString(undefined, {weekday:'short', day:'numeric', month:'short', year:'numeric'});
+  document.getElementById('dayLabel').textContent = label;
+  document.getElementById('next').disabled = viewDay >= today;
+
+  const end = addDays(viewDay, 1);
+  const list = document.getElementById('list');
+  let html = '', tracked = 0;
+  entries.forEach((e, i) => {
+    if (e.ts < viewDay || e.ts >= end) return;
+    const n = nextTs(i), live = n === null;
+    const span = (n ?? Date.now()) - e.ts;
+    tracked += Math.min(n ?? Date.now(), end) - e.ts;
+    if (e.id === editingId) {
+      html += `<li class="edit" data-id="${e.id}">
+        <input type="text" class="et" value="${esc(e.text)}">
+        <div class="row"><input type="datetime-local" class="ed" step="60" value="${localISO(e.ts).slice(0,16)}" style="width:auto;flex:1">
+        <button class="primary" data-act="save">Save</button><button data-act="cancel">Cancel</button><button class="danger" data-act="del">Delete</button></div></li>`;
+    } else {
+      html += `<li class="entry${live?' live':''}" data-id="${e.id}"><span class="t">${hhmm(e.ts)}</span><span>${esc(e.text)}</span><span class="d">${live?'now · ':''}${dur(span)}</span></li>`;
+    }
+  });
+  list.innerHTML = html || '<li class="empty">Nothing logged this day.</li>';
+  document.getElementById('total').textContent = tracked ? 'Tracked this day: '+dur(tracked) : '';
+}
+
+document.getElementById('add').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const inp = document.getElementById('text'), text = inp.value.trim();
+  if (!text) return;
+  entries.push({ id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts: Date.now(), text });
+  save(); inp.value = ''; viewDay = startOfDay(Date.now()); editingId = null; render();
+});
+
+document.getElementById('list').addEventListener('click', ev => {
+  const li = ev.target.closest('li[data-id]'); if (!li) return;
+  const id = li.dataset.id, act = ev.target.dataset.act;
+  if (li.classList.contains('entry')) { editingId = id; render(); return; }
+  if (!act) return;
+  const e = entries.find(x => x.id === id);
+  if (act === 'save') {
+    const t = li.querySelector('.et').value.trim(), d = new Date(li.querySelector('.ed').value).getTime();
+    if (t) e.text = t;
+    if (!isNaN(d)) e.ts = d + (e.ts % 60000);   // keep original seconds
+    save(); viewDay = startOfDay(e.ts);
+  } else if (act === 'del') {
+    entries = entries.filter(x => x.id !== id); save();
+  }
+  editingId = null; render();
+});
+
+document.getElementById('prev').onclick = () => { viewDay = addDays(viewDay,-1); editingId = null; render(); };
+document.getElementById('next').onclick = () => { viewDay = addDays(viewDay, 1); editingId = null; render(); };
+
+function rows() {
+  return entries.map((e, i) => {
+    const n = nextTs(i);
+    return { start: localISO(e.ts), end: n ? localISO(n) : '', minutes: n ? Math.round((n-e.ts)/60000) : '', activity: e.text };
+  });
+}
+async function download(name, type, content) {
+  const file = new File([content], name, { type });
+  if (navigator.canShare && navigator.canShare({ files:[file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    try { await navigator.share({ files:[file], title:name }); return; } catch (err) { if (err.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const stamp = () => localISO(Date.now()).slice(0,10);
+document.getElementById('csv').onclick = () => {
+  const q = v => /[",\n]/.test(String(v)) ? '"'+String(v).replace(/"/g,'""')+'"' : v;
+  const csv = ['start,end,minutes,activity', ...rows().map(r => [r.start, r.end, r.minutes, r.activity].map(q).join(','))].join('\n');
+  download(`timelog-${stamp()}.csv`, 'text/csv', csv);
+};
+document.getElementById('json').onclick = () => {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  download(`timelog-${stamp()}.json`, 'application/json', JSON.stringify({ timezone: tz, exported: localISO(Date.now()), entries: rows(), raw: entries }, null, 1));
+};
+document.getElementById('importBtn').onclick = () => document.getElementById('importFile').click();
+document.getElementById('importFile').onchange = async ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  try {
+    const data = JSON.parse(await f.text()), raw = Array.isArray(data) ? data : data.raw;
+    const have = new Set(entries.map(e => e.id));
+    let added = 0;
+    for (const e of raw || []) if (e && e.id && typeof e.ts === 'number' && typeof e.text === 'string' && !have.has(e.id)) { entries.push({id:e.id, ts:e.ts, text:e.text}); added++; }
+    save(); render();
+    document.getElementById('total').textContent = `Imported ${added} new entries.`;
+  } catch { document.getElementById('total').textContent = 'That file is not a Time Log JSON export.'; }
+  ev.target.value = '';
+};
+
+// Refresh the running duration every 30s
+setInterval(() => { if (!editingId) render(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !editingId) render(); });
+
+render();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
