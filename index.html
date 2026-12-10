@@ -75,13 +75,7 @@
 </div>
 
 <div id="panel">
-  <div class="tabs">
-    <button id="tabHistory" class="on">History</button>
-    <button id="tabExport">Export / Import</button>
-    <button id="tabSettings">Settings</button>
-  </div>
-
-  <div id="history" class="section show">
+  <div id="history">
     <div class="day">
       <button id="prev" aria-label="Previous day">&larr;</button>
       <h2 id="dayLabel"></h2>
@@ -90,14 +84,11 @@
     <ul id="list"></ul>
     <p class="dim" id="total"></p>
     <p class="dim">Tap an entry to fix its text or time, or to delete it.</p>
-  </div>
-
-  <div id="settings" class="section">
     <label class="switch">Show today's log under the box <input type="checkbox" id="showToday"></label>
   </div>
 
-  <div id="export" class="section grid">
-    <h3>Which dates?</h3>
+  <div id="export" class="grid">
+    <h3>Export: which dates?</h3>
     <div class="choices" id="ranges">
       <button data-r="today" class="on">Today</button>
       <button data-r="week">Past 7 days</button>
@@ -158,17 +149,6 @@ $('menuBtn').onclick = () => {
   $('menuBtn').classList.toggle('on', document.body.classList.contains('open'));
   if (document.body.classList.contains('open')) { renderHistory(); renderRange(); } else renderToday();
 };
-function showTab(name) {
-  $('history').classList.toggle('show', name === 'history');
-  $('export').classList.toggle('show', name === 'export');
-  $('settings').classList.toggle('show', name === 'settings');
-  $('tabSettings').classList.toggle('on', name === 'settings');
-  $('tabHistory').classList.toggle('on', name === 'history');
-  $('tabExport').classList.toggle('on', name === 'export');
-}
-$('tabHistory').onclick = () => showTab('history');
-$('tabExport').onclick = () => showTab('export');
-$('tabSettings').onclick = () => showTab('settings');
 
 /* ---------- Today's log under the box (setting) ---------- */
 const SHOW_KEY = 'timelog.showToday';

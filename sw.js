@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION when the app files change.
-const VERSION = 'timelog-v3';
+const VERSION = 'timelog-v4';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
