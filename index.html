@@ -22,7 +22,12 @@
   button.on { outline:2px solid var(--accent); }
 
   /* Main screen: one centered row */
-  #home { min-height:100%; display:flex; align-items:center; justify-content:center; padding:16px; transition:min-height .2s; }
+  #home { min-height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:16px; }
+  #todayList { width:100%; max-width:640px; margin-top:12px; }
+  #todayList li.entry { cursor:default; }
+  body.open #todayList, body.hideToday #todayList { display:none; }
+  .switch { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 4px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .switch input { width:22px; height:22px; accent-color:var(--accent); }
   body.open #home { min-height:auto; padding-top:24px; }
   form#add { display:flex; gap:8px; width:100%; max-width:640px; }
   form#add input { flex:1; min-width:0; }
@@ -66,12 +71,14 @@
     <input id="text" placeholder="What are you doing now?" enterkeyhint="done" autofocus>
     <button class="primary" type="submit" id="logBtn">Log</button>
   </form>
+  <ul id="todayList"></ul>
 </div>
 
 <div id="panel">
   <div class="tabs">
     <button id="tabHistory" class="on">History</button>
     <button id="tabExport">Export / Import</button>
+    <button id="tabSettings">Settings</button>
   </div>
 
   <div id="history" class="section show">
@@ -83,6 +90,10 @@
     <ul id="list"></ul>
     <p class="dim" id="total"></p>
     <p class="dim">Tap an entry to fix its text or time, or to delete it.</p>
+  </div>
+
+  <div id="settings" class="section">
+    <label class="switch">Show today's log under the box <input type="checkbox" id="showToday"></label>
   </div>
 
   <div id="export" class="section grid">
@@ -138,23 +149,45 @@ $('add').addEventListener('submit', ev => {
   entries.push({ id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts: Date.now(), text });
   save(); inp.value = ''; inp.focus();
   const b = $('logBtn'); b.textContent = '✓'; setTimeout(() => b.textContent = 'Log', 900);
-  viewDay = startOfDay(Date.now()); editingId = null; renderHistory(); renderRange();
+  viewDay = startOfDay(Date.now()); editingId = null; renderHistory(); renderRange(); renderToday();
 });
 
 /* ---------- Menu toggle ---------- */
 $('menuBtn').onclick = () => {
   document.body.classList.toggle('open');
   $('menuBtn').classList.toggle('on', document.body.classList.contains('open'));
-  if (document.body.classList.contains('open')) { renderHistory(); renderRange(); }
+  if (document.body.classList.contains('open')) { renderHistory(); renderRange(); } else renderToday();
 };
 function showTab(name) {
   $('history').classList.toggle('show', name === 'history');
   $('export').classList.toggle('show', name === 'export');
+  $('settings').classList.toggle('show', name === 'settings');
+  $('tabSettings').classList.toggle('on', name === 'settings');
   $('tabHistory').classList.toggle('on', name === 'history');
   $('tabExport').classList.toggle('on', name === 'export');
 }
 $('tabHistory').onclick = () => showTab('history');
 $('tabExport').onclick = () => showTab('export');
+$('tabSettings').onclick = () => showTab('settings');
+
+/* ---------- Today's log under the box (setting) ---------- */
+const SHOW_KEY = 'timelog.showToday';
+function applyShowToday() {
+  const on = localStorage.getItem(SHOW_KEY) !== 'off';
+  $('showToday').checked = on;
+  document.body.classList.toggle('hideToday', !on);
+}
+$('showToday').onchange = () => { localStorage.setItem(SHOW_KEY, $('showToday').checked ? 'on' : 'off'); applyShowToday(); renderToday(); };
+function renderToday() {
+  const start = startOfDay(Date.now());
+  let html = '';
+  entries.forEach((e, i) => {
+    if (e.ts < start) return;
+    const n = nextTs(i), live = n === null;
+    html += `<li class="entry${live?' live':''}"><span class="t">${hhmm(e.ts)}</span><span>${esc(e.text)}</span><span class="d">${live?'now · ':''}${dur((n ?? Date.now()) - e.ts)}</span></li>`;
+  });
+  $('todayList').innerHTML = html;
+}
 
 /* ---------- History ---------- */
 function renderHistory() {
@@ -194,7 +227,7 @@ $('list').addEventListener('click', ev => {
   } else if (act === 'del') {
     entries = entries.filter(x => x.id !== id); save();
   }
-  editingId = null; renderHistory();
+  editingId = null; renderHistory(); renderToday();
 });
 $('prev').onclick = () => { viewDay = addDays(viewDay,-1); editingId = null; renderHistory(); };
 $('next').onclick = () => { viewDay = addDays(viewDay, 1); editingId = null; renderHistory(); };
@@ -267,13 +300,15 @@ $('importFile').onchange = async ev => {
     const have = new Set(entries.map(e => e.id));
     let added = 0;
     for (const e of raw || []) if (e && e.id && typeof e.ts === 'number' && typeof e.text === 'string' && !have.has(e.id)) { entries.push({id:e.id, ts:e.ts, text:e.text}); added++; }
-    save(); renderHistory(); renderRange();
+    save(); renderHistory(); renderRange(); renderToday();
     $('importInfo').textContent = `Added ${added} new entries.`;
   } catch { $('importInfo').textContent = 'That file is not a Time Log JSON export.'; }
   ev.target.value = '';
 };
 
-setInterval(() => { if (document.body.classList.contains('open') && !editingId) renderHistory(); }, 30000);
+setInterval(() => { renderToday(); if (document.body.classList.contains('open') && !editingId) renderHistory(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) renderToday(); });
+applyShowToday(); renderToday();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
