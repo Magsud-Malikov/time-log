@@ -106,7 +106,19 @@
       <button class="primary" id="csv">CSV (spreadsheet)</button>
       <button class="primary" id="json">JSON (for Claude)</button>
     </div>
-    <h3>Bring in a log from another device</h3>
+    <h3>Sync between devices</h3>
+    <div id="syncSetup" class="grid">
+      <p class="dim" style="margin:0">Paste your GitHub sync token. It stays on this device.</p>
+      <input id="syncRepo" placeholder="owner/repo" value="Magsud-Malikov/time-log-data">
+      <input id="syncToken" type="password" placeholder="Sync token (github_pat_…)" autocomplete="off">
+      <button class="primary" id="syncSave">Turn on sync</button>
+    </div>
+    <div id="syncOn" class="row2" style="align-items:center">
+      <span class="dim" id="syncStatus" style="flex:2"></span>
+      <button id="syncNowBtn">Sync now</button>
+      <button id="syncOff">Turn off</button>
+    </div>
+    <h3>Bring in a log from a file</h3>
     <button id="importBtn">Import a JSON export</button>
     <input id="importFile" type="file" accept=".json,application/json" hidden>
     <p class="dim" id="importInfo"></p>
@@ -115,13 +127,19 @@
 
 <script>
 const KEY = 'timelog.entries.v1';
-let entries = load();          // [{id, ts (ms), text}]
+// store = every entry incl. deleted tombstones: {id, ts, text, u (last change ms), del?}
+let store = load(), entries = [];
+store.forEach(e => { if (!e.u) e.u = e.ts; });
+refresh();
 let viewDay = startOfDay(Date.now());
 let editingId = null;
 let range = 'today';
 
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } }
-function save() { entries.sort((a,b) => a.ts - b.ts); localStorage.setItem(KEY, JSON.stringify(entries)); }
+function refresh() { entries = store.filter(e => !e.del).sort((a,b) => a.ts - b.ts); }
+function save() { localStorage.setItem(KEY, JSON.stringify(store)); refresh(); scheduleSync(); }
+const monthKey = ts => new Date(ts).toISOString().slice(0,7);   // UTC month = sync file
+function touch(e, oldTs) { e.u = Date.now(); markDirty(monthKey(e.ts)); if (oldTs !== undefined) markDirty(monthKey(oldTs)); }
 function startOfDay(ms) { const d = new Date(ms); d.setHours(0,0,0,0); return d.getTime(); }
 function addDays(ms, n) { const d = new Date(ms); d.setDate(d.getDate()+n); return startOfDay(d.getTime()); }
 const pad = n => String(n).padStart(2,'0');
@@ -137,8 +155,8 @@ $('add').addEventListener('submit', ev => {
   ev.preventDefault();
   const inp = $('text'), text = inp.value.trim();
   if (!text) return;
-  entries.push({ id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts: Date.now(), text });
-  save(); inp.value = ''; inp.focus();
+  const e = { id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts: Date.now(), text };
+  touch(e); store.push(e); save(); inp.value = ''; inp.focus();
   const b = $('logBtn'); b.textContent = '✓'; setTimeout(() => b.textContent = 'Log', 900);
   viewDay = startOfDay(Date.now()); editingId = null; renderHistory(); renderRange(); renderToday();
 });
@@ -198,14 +216,14 @@ $('list').addEventListener('click', ev => {
   const id = li.dataset.id, act = ev.target.dataset.act;
   if (li.classList.contains('entry')) { editingId = id; renderHistory(); return; }
   if (!act) return;
-  const e = entries.find(x => x.id === id);
+  const e = store.find(x => x.id === id);
   if (act === 'save') {
-    const t = li.querySelector('.et').value.trim(), d = new Date(li.querySelector('.ed').value).getTime();
+    const t = li.querySelector('.et').value.trim(), d = new Date(li.querySelector('.ed').value).getTime(), old = e.ts;
     if (t) e.text = t;
     if (!isNaN(d)) e.ts = d + (e.ts % 60000);
-    save(); viewDay = startOfDay(e.ts);
+    touch(e, old); save(); viewDay = startOfDay(e.ts);
   } else if (act === 'del') {
-    entries = entries.filter(x => x.id !== id); save();
+    e.del = true; touch(e); save();
   }
   editingId = null; renderHistory(); renderToday();
 });
@@ -269,7 +287,7 @@ $('csv').onclick = () => {
 $('json').onclick = () => {
   const [a, b] = rangeBounds();
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const raw = entries.filter(e => e.ts >= a && e.ts < b);
+  const raw = entries.filter(e => e.ts >= a && e.ts < b).map(({id, ts, text}) => ({id, ts, text}));
   download(fileStem()+'.json', 'application/json', JSON.stringify({ timezone: tz, exported: localISO(Date.now()), entries: rangeRows(), raw }, null, 1));
 };
 $('importBtn').onclick = () => $('importFile').click();
@@ -277,14 +295,109 @@ $('importFile').onchange = async ev => {
   const f = ev.target.files[0]; if (!f) return;
   try {
     const data = JSON.parse(await f.text()), raw = Array.isArray(data) ? data : data.raw;
-    const have = new Set(entries.map(e => e.id));
+    const have = new Set(store.map(e => e.id));
     let added = 0;
-    for (const e of raw || []) if (e && e.id && typeof e.ts === 'number' && typeof e.text === 'string' && !have.has(e.id)) { entries.push({id:e.id, ts:e.ts, text:e.text}); added++; }
+    for (const e of raw || []) if (e && e.id && typeof e.ts === 'number' && typeof e.text === 'string' && !have.has(e.id)) { const n = {id:e.id, ts:e.ts, text:e.text}; touch(n); store.push(n); added++; }
     save(); renderHistory(); renderRange(); renderToday();
     $('importInfo').textContent = `Added ${added} new entries.`;
   } catch { $('importInfo').textContent = 'That file is not a Time Log JSON export.'; }
   ev.target.value = '';
 };
+
+/* ---------- Sync (GitHub private repo, one JSON file per UTC month) ---------- */
+const SYNC_KEY = 'timelog.sync', DIRTY_KEY = 'timelog.dirty', SHAS_KEY = 'timelog.shas';
+const getJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+let syncCfg = getJSON(SYNC_KEY, null), syncTimer = null, syncing = false, syncAgain = false;
+function markDirty(m) { const d = new Set(getJSON(DIRTY_KEY, [])); d.add(m); localStorage.setItem(DIRTY_KEY, JSON.stringify([...d])); }
+function scheduleSync(ms = 2000) { if (!syncCfg) return; clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, ms); }
+const b64enc = str => { const b = new TextEncoder().encode(str); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i+0x8000)); return btoa(s); };
+const b64dec = b64 => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g,'')), c => c.charCodeAt(0)));
+async function gh(path, opts = {}) {
+  const r = await fetch(`https://api.github.com/repos/${syncCfg.repo}/contents/${path}`, { cache: 'no-store', ...opts,
+    headers: { Authorization: 'Bearer ' + syncCfg.token, Accept: 'application/vnd.github+json', ...(opts.headers || {}) } });
+  if (r.status === 404) return null;
+  if (!r.ok) { const err = new Error('HTTP ' + r.status); err.status = r.status; throw err; }
+  return r.json();
+}
+function mergeIn(list) {
+  const byId = new Map(store.map(e => [e.id, e]));
+  let changed = false;
+  for (const r of list || []) {
+    if (!r || !r.id || typeof r.ts !== 'number') continue;
+    const l = byId.get(r.id);
+    if (!l) { store.push(r); byId.set(r.id, r); changed = true; }
+    else if ((r.u || 0) > (l.u || 0)) { Object.keys(l).forEach(k => delete l[k]); Object.assign(l, r); changed = true; }
+  }
+  return changed;
+}
+const monthJSON = m => JSON.stringify(store.filter(e => monthKey(e.ts) === m).sort((a,b) => a.ts - b.ts || (a.id < b.id ? -1 : 1)));
+async function syncNow() {
+  if (!syncCfg) return;
+  if (syncing) { syncAgain = true; return; }
+  if (!navigator.onLine) { setSyncStatus('Offline. Will sync when back online.'); return; }
+  syncing = true; setSyncStatus('Syncing…');
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { await syncOnce(); break; }
+      catch (err) { if (err.status === 409 && attempt < 2) continue; throw err; }   // someone else wrote first: redo
+    }
+    localStorage.setItem(SYNC_KEY + '.last', Date.now());
+    setSyncStatus();
+  } catch (err) {
+    setSyncStatus(err.status === 401 || err.status === 403 ? 'Sync token was refused. Turn sync off and paste a new one.'
+      : err.status === 404 ? 'Sync repo not found. Check the name.' : 'Sync failed, will retry. (' + err.message + ')');
+  } finally {
+    syncing = false;
+    if (syncAgain) { syncAgain = false; scheduleSync(500); }
+  }
+}
+async function syncOnce() {
+  const listing = (await gh('log')) || [];
+  const remote = new Map(listing.filter(f => /^\d{4}-\d\d\.json$/.test(f.name)).map(f => [f.name.slice(0,7), f.sha]));
+  const shas = getJSON(SHAS_KEY, {}), fetched = new Map();
+  for (const [m, sha] of remote) {
+    if (shas[m] === sha) continue;                       // unchanged since we last saw it
+    const f = await gh('log/' + m + '.json');
+    const text = f ? b64dec(f.content) : '[]';
+    fetched.set(m, text);
+    if (mergeIn(JSON.parse(text))) { localStorage.setItem(KEY, JSON.stringify(store)); refresh(); }
+    shas[m] = sha;
+  }
+  const dirty = new Set(getJSON(DIRTY_KEY, []));
+  for (const m of fetched.keys()) dirty.add(m);          // merged result may differ from what's online
+  for (const m of [...dirty].sort()) {
+    const body = monthJSON(m);
+    if (fetched.has(m) && fetched.get(m) === body) continue;
+    if (!remote.has(m) && body === '[]') continue;
+    const res = await gh('log/' + m + '.json', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Time Log ' + m, content: b64enc(body), ...(remote.has(m) ? { sha: remote.get(m) } : {}) }) });
+    shas[m] = res.content.sha;
+  }
+  localStorage.setItem(SHAS_KEY, JSON.stringify(shas));
+  localStorage.setItem(DIRTY_KEY, '[]');
+  renderToday(); if (document.body.classList.contains('open') && !editingId) { renderHistory(); renderRange(); }
+}
+function setSyncStatus(msg) {
+  $('syncSetup').style.display = syncCfg ? 'none' : '';
+  $('syncOn').style.display = syncCfg ? '' : 'none';
+  if (!syncCfg) return;
+  const last = +localStorage.getItem(SYNC_KEY + '.last');
+  $('syncStatus').textContent = msg || (last ? 'Synced ' + (startOfDay(last) === startOfDay(Date.now()) ? hhmm(last) : new Date(last).toLocaleString()) : 'Not synced yet');
+}
+$('syncSave').onclick = () => {
+  const repo = $('syncRepo').value.trim(), token = $('syncToken').value.trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) { $('syncToken').focus(); return; }
+  syncCfg = { repo, token }; localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg));
+  localStorage.removeItem(SHAS_KEY);
+  store.forEach(e => markDirty(monthKey(e.ts)));         // first sync uploads everything on this device
+  $('syncToken').value = ''; setSyncStatus(); syncNow();
+};
+$('syncNowBtn').onclick = () => syncNow();
+$('syncOff').onclick = () => { syncCfg = null; localStorage.removeItem(SYNC_KEY); localStorage.removeItem(SHAS_KEY); setSyncStatus(); };
+window.addEventListener('online', () => scheduleSync(500));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleSync(300); });
+setInterval(() => scheduleSync(0), 5 * 60000);
+setSyncStatus(); scheduleSync(300);
 
 setInterval(() => { renderToday(); if (document.body.classList.contains('open') && !editingId) renderHistory(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) renderToday(); });
