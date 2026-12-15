@@ -108,8 +108,8 @@
     </div>
     <h3>Sync between devices</h3>
     <div id="syncSetup" class="grid">
-      <input id="sbUrl" placeholder="Supabase project URL (https://….supabase.co)" autocomplete="off">
-      <input id="sbKey" placeholder="Publishable key (sb_publishable_…)" autocomplete="off">
+      <input id="sbUrl" type="hidden" value="https://bvdzmqsfqmoatmgdhwfy.supabase.co">
+      <input id="sbKey" type="hidden" value="sb_publishable_26XuoWUlMo4RnH_HM0YYHw_AGJ3ohdO">
       <input id="sbEmail" type="email" placeholder="Email" autocomplete="username">
       <input id="sbPass" type="password" placeholder="Password" autocomplete="current-password">
       <button class="primary" id="syncSave">Sign in and sync</button>
@@ -382,7 +382,7 @@ function setSyncStatus(msg) {
 }
 $('syncSave').onclick = async () => {
   const url = $('sbUrl').value.trim().replace(/\/+$/, ''), key = $('sbKey').value.trim(), email = $('sbEmail').value.trim(), password = $('sbPass').value;
-  if (!/^https:\/\/[\w.-]+$/.test(url) || !key || !email || !password) { $('syncErr').textContent = 'Fill in all four boxes.'; return; }
+  if (!/^https:\/\/[\w.-]+$/.test(url) || !key || !email || !password) { $('syncErr').textContent = 'Enter your email and password.'; return; }
   $('syncErr').textContent = 'Signing in…';
   syncCfg = { url, key };
   try { await authCall('password', { email, password }); }
