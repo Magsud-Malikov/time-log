@@ -34,6 +34,10 @@
   form#add button { width:56px; padding:0; }
   form#add button.primary { width:auto; padding:0 20px; }
   #menuBtn { font-size:20px; }
+  #quick { display:flex; flex-wrap:wrap; gap:8px; width:100%; max-width:640px; margin-top:10px; }
+  #quick button { padding:8px 14px; border-radius:999px; font-size:15px; }
+  #quick button.done { background:var(--accent); color:#0b1220; border-color:var(--accent); }
+  body.open #quick { display:none; }
 
   /* Menu panel (hidden until toggled) */
   #panel { display:none; max-width:640px; margin:0 auto; padding:0 16px 40px; }
@@ -71,6 +75,7 @@
     <input id="text" placeholder="What are you doing now?" enterkeyhint="done" autofocus>
     <button class="primary" type="submit" id="logBtn">Log</button>
   </form>
+  <div id="quick"></div>
   <ul id="todayList"></ul>
 </div>
 
@@ -85,6 +90,14 @@
     <p class="dim" id="total"></p>
     <p class="dim">Tap an entry to fix its text or time, or to delete it.</p>
     <label class="switch">Show today's log under the box <input type="checkbox" id="showToday"></label>
+    <h3>Quick buttons</h3>
+    <input id="quickEdit" style="width:100%" placeholder="Work, Break, Food">
+    <h3>Check-ins</h3>
+    <div class="row2" style="align-items:center">
+      <span class="dim" id="ciStatus" style="flex:2"></span>
+      <button id="ciTest">Test</button>
+      <button id="ciToggle">Turn on</button>
+    </div>
   </div>
 
   <div id="export" class="grid">
@@ -152,15 +165,98 @@ function nextTs(i) { return i+1 < entries.length ? entries[i+1].ts : null; }
 const $ = id => document.getElementById(id);
 
 /* ---------- Logging ---------- */
+function logEntry(text) {
+  const e = { id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts: Date.now(), text };
+  touch(e); store.push(e); save();
+  answerCheckin(e.id);
+  viewDay = startOfDay(Date.now()); editingId = null; renderHistory(); renderRange(); renderToday();
+}
 $('add').addEventListener('submit', ev => {
   ev.preventDefault();
   const inp = $('text'), text = inp.value.trim();
   if (!text) return;
-  const e = { id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts: Date.now(), text };
-  touch(e); store.push(e); save(); inp.value = ''; inp.focus();
+  logEntry(text); inp.value = ''; inp.focus();
   const b = $('logBtn'); b.textContent = '✓'; setTimeout(() => b.textContent = 'Log', 900);
-  viewDay = startOfDay(Date.now()); editingId = null; renderHistory(); renderRange(); renderToday();
 });
+
+/* ---------- Quick buttons (one tap = log it now) ---------- */
+const QUICK_KEY = 'timelog.quick', QUICK_DEFAULT = 'Work, Distracted/phone, Break, Food, Call, Talk';
+const quickList = () => (localStorage.getItem(QUICK_KEY) ?? QUICK_DEFAULT).split(',').map(x => x.trim()).filter(Boolean);
+function renderQuick() {
+  $('quick').innerHTML = quickList().map(q => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('');
+  $('quickEdit').value = quickList().join(', ');
+}
+$('quick').addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-q]'); if (!b) return;
+  logEntry(b.dataset.q); b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 900);
+});
+$('quickEdit').onchange = () => { localStorage.setItem(QUICK_KEY, $('quickEdit').value); renderQuick(); };
+
+/* ---------- Check-ins (push notifications every 30 min in work hours) ---------- */
+const FN_URL = 'https://bvdzmqsfqmoatmgdhwfy.supabase.co/functions/v1/checkin';
+const VAPID_PUBLIC = 'BFF6OxwAZFWt3f-BMao12qmVehf_pSylMS4Md01MnYDDnfLvobWPOelYRayzglr8r8xcO2_LighjegFyH9jRgjQ';
+const CI_KEY = 'timelog.checkins', PENDING_KEY = 'timelog.pendingCheckin';
+const pushOK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+function callFn(body, auth) {
+  return fetch(FN_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: 'Bearer ' + auth } : {}) }, body: JSON.stringify(body) });
+}
+// Opened from a check-in notification: focus the box; the next thing logged answers it.
+function pendingCheckin() { try { const p = JSON.parse(localStorage.getItem(PENDING_KEY)); return p && Date.now() - p.at < 30 * 60000 ? p : null; } catch { return null; } }
+function takeCheckinParam() {
+  const id = new URLSearchParams(location.search).get('checkin');
+  if (id) { localStorage.setItem(PENDING_KEY, JSON.stringify({ id, at: Date.now() })); history.replaceState(null, '', location.pathname); }
+  if (id || pendingCheckin()) { document.body.classList.remove('open'); $('menuBtn').classList.remove('on'); $('text').focus(); }
+}
+function answerCheckin(entryId) {
+  const p = pendingCheckin(); localStorage.removeItem(PENDING_KEY);
+  if (p) callFn({ id: p.id, answer: 'new', entry_id: entryId }).catch(() => {});
+}
+const b64uToBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function subscribePush() {
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(VAPID_PUBLIC) });
+  const j = sub.toJSON(), device = /Android/i.test(navigator.userAgent) ? 'Android' : /Windows/i.test(navigator.userAgent) ? 'Windows' : navigator.platform;
+  await api('push_subs?on_conflict=endpoint', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, device }) });
+}
+function renderCheckins(msg) {
+  const on = localStorage.getItem(CI_KEY) === 'on';
+  $('ciToggle').textContent = on ? 'Turn off' : 'Turn on';
+  $('ciTest').style.display = on ? '' : 'none';
+  $('ciStatus').textContent = msg || (!pushOK ? 'Not supported in this browser.'
+    : !syncCfg ? 'Sign in to sync first.'
+    : Notification.permission === 'denied' ? 'Notifications are blocked for this site.'
+    : on ? 'On for this device.' : 'Off on this device.');
+}
+$('ciToggle').onclick = async () => {
+  if (!pushOK || !syncCfg) return renderCheckins();
+  if (localStorage.getItem(CI_KEY) === 'on') {
+    localStorage.setItem(CI_KEY, 'off');
+    try {
+      const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+      if (sub) { await api('push_subs?endpoint=eq.' + encodeURIComponent(sub.endpoint), { method: 'DELETE' }); await sub.unsubscribe(); }
+    } catch {}
+    return renderCheckins();
+  }
+  if (await Notification.requestPermission() !== 'granted') return renderCheckins('Allow notifications to turn this on.');
+  renderCheckins('Turning on…');
+  try { await subscribePush(); localStorage.setItem(CI_KEY, 'on'); renderCheckins(); }
+  catch (err) { renderCheckins('Could not turn on: ' + err.message); }
+};
+$('ciTest').onclick = async () => {
+  renderCheckins('Sending…');
+  try {
+    await api('push_subs?select=endpoint&limit=1');   // refreshes the sign-in if needed
+    const r = await callFn({ test: true }, syncCfg.access), j = await r.json();
+    renderCheckins(r.ok && Array.isArray(j) && j.some(x => x.status >= 200 && x.status < 300) ? 'Sent.' : 'Test failed.');
+  } catch (err) { renderCheckins('Test failed: ' + err.message); }
+};
+// Keep this device's subscription current (browsers can rotate it).
+async function refreshPush() {
+  if (pushOK && syncCfg && localStorage.getItem(CI_KEY) === 'on' && Notification.permission === 'granted') {
+    try { await subscribePush(); } catch {}
+  }
+}
 
 /* ---------- Menu toggle ---------- */
 $('menuBtn').onclick = () => {
@@ -401,7 +497,11 @@ setSyncStatus(); scheduleSync(300);
 
 setInterval(() => { renderToday(); if (document.body.classList.contains('open') && !editingId) renderHistory(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) renderToday(); });
-applyShowToday(); renderToday();
+applyShowToday(); renderToday(); renderQuick(); renderCheckins(); takeCheckinParam();
+setTimeout(refreshPush, 3000);
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', ev => {
+  if (ev.data && ev.data.checkin) { localStorage.setItem(PENDING_KEY, JSON.stringify({ id: ev.data.checkin, at: Date.now() })); takeCheckinParam(); }
+});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
