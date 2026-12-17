@@ -152,7 +152,7 @@ let range = 'today';
 
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } }
 function refresh() { entries = store.filter(e => !e.del).sort((a,b) => a.ts - b.ts); }
-function save() { localStorage.setItem(KEY, JSON.stringify(store)); refresh(); scheduleSync(); }
+function save() { localStorage.setItem(KEY, JSON.stringify(store)); refresh(); scheduleSync(); writeOutbox(true); }
 function touch(e) { e.u = Date.now(); markDirty(e.id); }
 function startOfDay(ms) { const d = new Date(ms); d.setHours(0,0,0,0); return d.getTime(); }
 function addDays(ms, n) { const d = new Date(ms); d.setDate(d.getDate()+n); return startOfDay(d.getTime()); }
@@ -168,7 +168,7 @@ const $ = id => document.getElementById(id);
 function logEntry(text) {
   const e = { id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts: Date.now(), text };
   touch(e); store.push(e); save();
-  answerCheckin(e.id);
+  answerCheckin(e.id); closeCheckinNotes();
   viewDay = startOfDay(Date.now()); editingId = null; renderHistory(); renderRange(); renderToday();
 }
 $('add').addEventListener('submit', ev => {
@@ -206,6 +206,10 @@ function takeCheckinParam() {
   const id = new URLSearchParams(location.search).get('checkin');
   if (id) { localStorage.setItem(PENDING_KEY, JSON.stringify({ id, at: Date.now() })); history.replaceState(null, '', location.pathname); }
   if (id || pendingCheckin()) { document.body.classList.remove('open'); $('menuBtn').classList.remove('on'); $('text').focus(); }
+}
+// A new entry makes any check-in still showing on this device out of date.
+async function closeCheckinNotes() {
+  try { if ('serviceWorker' in navigator) (await (await navigator.serviceWorker.ready).getNotifications({ tag: 'checkin' })).forEach(n => n.close()); } catch {}
 }
 function answerCheckin(entryId) {
   const p = pendingCheckin(); localStorage.removeItem(PENDING_KEY);
@@ -406,7 +410,7 @@ const SYNC_KEY = 'timelog.supabase', DIRTY_KEY = 'timelog.dirtyIds', CURSOR_KEY 
 const getJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let syncCfg = getJSON(SYNC_KEY, null), syncTimer = null, syncing = false, syncAgain = false;
 function markDirty(id) { const d = new Set(getJSON(DIRTY_KEY, [])); d.add(id); localStorage.setItem(DIRTY_KEY, JSON.stringify([...d])); }
-function scheduleSync(ms = 2000) { if (!syncCfg) return; clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, ms); }
+function scheduleSync(ms = 0) { if (!syncCfg) return; clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, ms); }
 const saveCfg = () => localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg));
 function httpErr(status, msg) { const e = new Error(msg || 'HTTP ' + status); e.status = status; return e; }
 async function authCall(grant, body) {
@@ -414,7 +418,7 @@ async function authCall(grant, body) {
     headers: { apikey: syncCfg.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw httpErr(r.status, j.error_description || j.msg || j.message || ('HTTP ' + r.status));
-  syncCfg.access = j.access_token; syncCfg.refresh = j.refresh_token; syncCfg.exp = Date.now() + (j.expires_in || 3600) * 1000; saveCfg();
+  syncCfg.access = j.access_token; syncCfg.refresh = j.refresh_token; syncCfg.exp = Date.now() + (j.expires_in || 3600) * 1000; saveCfg(); writeOutbox();
 }
 async function api(path, opts = {}, retried) {
   if (!syncCfg.access || Date.now() > syncCfg.exp - 60000) await authCall('refresh_token', { refresh_token: syncCfg.refresh });
@@ -422,7 +426,8 @@ async function api(path, opts = {}, retried) {
     headers: { apikey: syncCfg.key, Authorization: 'Bearer ' + syncCfg.access, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
   if (r.status === 401 && !retried) { syncCfg.exp = 0; return api(path, opts, true); }
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw httpErr(r.status, j.message || ('HTTP ' + r.status)); }
-  return r.status === 204 || r.status === 201 ? null : r.json();
+  const t = await r.text();
+  return t ? JSON.parse(t) : null;
 }
 function mergeIn(list) {
   const byId = new Map(store.map(e => [e.id, e]));
@@ -467,6 +472,7 @@ async function syncOnce() {
   const left = new Set(getJSON(DIRTY_KEY, [])); dirty.forEach(id => left.delete(id));   // keep ids changed during the push
   localStorage.setItem(DIRTY_KEY, JSON.stringify([...left]));
   if (newest) localStorage.setItem(CURSOR_KEY, newest);
+  writeOutbox();
   if (changed) { renderToday(); if (document.body.classList.contains('open') && !editingId) { renderHistory(); renderRange(); } }
 }
 function setSyncStatus(msg) {
@@ -490,7 +496,39 @@ $('syncSave').onclick = async () => {
 };
 $('syncNowBtn').onclick = () => syncNow();
 $('syncOff').onclick = () => { const url = syncCfg && syncCfg.url, key = syncCfg && syncCfg.key; syncCfg = null; localStorage.removeItem(SYNC_KEY); localStorage.removeItem(CURSOR_KEY); if (url) { $('sbUrl').value = url; $('sbKey').value = key; } setSyncStatus(); };
-window.addEventListener('online', () => scheduleSync(500));
+/* Outbox for the service worker (IndexedDB): lets Chrome/Android push new entries the moment a
+   connection is available, even if the app was closed right after logging. */
+function idbOpen() {
+  return new Promise((res, rej) => { const r = indexedDB.open('timelog', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+}
+function dirtyRows() {
+  const byId = new Map(store.map(e => [e.id, e]));
+  return getJSON(DIRTY_KEY, []).map(id => byId.get(id)).filter(Boolean).map(e => ({ id: e.id, ts: e.ts, text: e.text, u: e.u || e.ts, del: !!e.del }));
+}
+async function writeOutbox(register) {
+  if (!syncCfg || !('indexedDB' in window)) return;
+  try {
+    const db = await idbOpen(), rows = dirtyRows();
+    await new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite');
+      t.objectStore('kv').put({ cfg: { url: syncCfg.url, key: syncCfg.key, access: syncCfg.access, exp: syncCfg.exp }, rows }, 'outbox');
+      t.oncomplete = res; t.onerror = () => rej(t.error); });
+    if (register && rows.length && 'serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready;
+      if (reg.sync) await reg.sync.register('push-entries'); else if (reg.active) reg.active.postMessage('flush');
+    }
+  } catch {}
+}
+// Leaving the app: send anything not yet synced with a request that outlives the page.
+function flushOnHide() {
+  if (!syncCfg || !syncCfg.access || Date.now() > syncCfg.exp - 30000 || !navigator.onLine) return;
+  const rows = dirtyRows(), body = JSON.stringify(rows);
+  if (!rows.length || body.length > 60000) return;
+  fetch(`${syncCfg.url}/rest/v1/entries?on_conflict=id`, { method: 'POST', keepalive: true, cache: 'no-store',
+    headers: { apikey: syncCfg.key, Authorization: 'Bearer ' + syncCfg.access, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushOnHide(); });
+window.addEventListener('pagehide', flushOnHide);
+window.addEventListener('online', () => scheduleSync(0));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleSync(300); });
 setInterval(() => scheduleSync(0), 2 * 60000);
 setSyncStatus(); scheduleSync(300);
