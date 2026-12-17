@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION when the app files change.
-const VERSION = 'timelog-v8';
+const VERSION = 'timelog-v9';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const FN_URL = 'https://bvdzmqsfqmoatmgdhwfy.supabase.co/functions/v1/checkin';
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });
@@ -16,16 +16,27 @@ self.addEventListener('fetch', e => {
   );
 });
 
-// Check-in: "Still on <last entry>?"  Yes = keep going. Something else / tap = open the app to type it.
+// Check-in: "Still on <latest entry>?"  Yes = keep going. Something else / tap = open the app to type it.
+// Refresh: a newer entry was logged, so replace an open check-in with the current task (quietly).
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data.json(); } catch {}
-  const title = d.text ? `Still on ${d.text}?` : 'What are you doing now?';
-  e.waitUntil(self.registration.showNotification(title, {
-    tag: 'checkin', renotify: true, requireInteraction: true,
-    icon: 'icon-192.png', badge: 'icon-192.png',
-    data: { id: d.id || null },
-    actions: d.text ? [{ action: 'yes', title: 'Yes' }, { action: 'new', title: 'Something else' }] : [],
-  }));
+  e.waitUntil((async () => {
+    const open = await self.registration.getNotifications({ tag: 'checkin' });
+    if (d.type === 'refresh') {
+      if (!open.length) return;
+      return self.registration.showNotification(`Now: ${d.text}`, {
+        tag: 'checkin', renotify: false, silent: true, icon: 'icon-192.png', badge: 'icon-192.png',
+        body: d.since ? 'since ' + d.since : '', data: { id: null },
+      });
+    }
+    return self.registration.showNotification(d.text ? `Still on ${d.text}?` : 'What are you doing now?', {
+      tag: 'checkin', renotify: true, requireInteraction: true,
+      icon: 'icon-192.png', badge: 'icon-192.png',
+      body: d.since ? 'since ' + d.since : '',
+      data: { id: d.id || null },
+      actions: d.text ? [{ action: 'yes', title: 'Yes' }, { action: 'new', title: 'Something else' }] : [],
+    });
+  })());
 });
 self.addEventListener('notificationclick', e => {
   const id = e.notification.data && e.notification.data.id;
@@ -41,3 +52,29 @@ self.addEventListener('notificationclick', e => {
     return self.clients.openWindow(url);
   }));
 });
+
+// Background sync (Chrome/Android): push entries logged on this device as soon as there is a connection,
+// even if the app was closed straight after logging. The app keeps an "outbox" in IndexedDB.
+function idb() {
+  return new Promise((res, rej) => { const r = indexedDB.open('timelog', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+}
+async function idbDo(mode, fn) {
+  const db = await idb();
+  return new Promise((res, rej) => { const t = db.transaction('kv', mode), st = t.objectStore('kv'); let out; const r = fn(st); if (r) r.onsuccess = () => { out = r.result; }; t.oncomplete = () => res(out); t.onerror = () => rej(t.error); });
+}
+async function flushOutbox() {
+  const box = await idbDo('readonly', st => st.get('outbox'));
+  if (!box || !box.rows || !box.rows.length || !box.cfg || !box.cfg.access) return;
+  if (Date.now() > box.cfg.exp - 30000) return;   // sign-in expired: the app pushes when it is next opened
+  const r = await fetch(`${box.cfg.url}/rest/v1/entries?on_conflict=id`, { method: 'POST',
+    headers: { apikey: box.cfg.key, Authorization: 'Bearer ' + box.cfg.access, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(box.rows) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);   // the browser retries later
+  const sent = new Map(box.rows.map(x => [x.id, x.u]));
+  await idbDo('readwrite', st => {
+    const g = st.get('outbox');
+    g.onsuccess = () => { const cur = g.result; if (cur) { cur.rows = cur.rows.filter(x => sent.get(x.id) !== x.u); st.put(cur, 'outbox'); } };
+  });
+}
+self.addEventListener('sync', e => { if (e.tag === 'push-entries') e.waitUntil(flushOutbox()); });
+self.addEventListener('message', e => { if (e.data === 'flush') e.waitUntil(flushOutbox().catch(() => {})); });

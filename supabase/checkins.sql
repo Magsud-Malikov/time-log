@@ -27,8 +27,10 @@ create table if not exists public.checkins (
   entry_text   text,
   answer       text check (answer in ('yes', 'new')),
   answered_at  timestamptz,
-  new_entry_id text
+  new_entry_id text,
+  superseded_at timestamptz   -- a newer entry was logged before this was answered
 );
+alter table public.checkins add column if not exists superseded_at timestamptz;
 alter table public.checkins enable row level security;
 drop policy if exists "own rows read" on public.checkins;
 create policy "own rows read" on public.checkins for select to authenticated using (user_id = (select auth.uid()));
@@ -40,9 +42,9 @@ create table if not exists public.app_secrets (name text primary key, value text
 alter table public.app_secrets enable row level security;
 revoke all on public.app_secrets from anon, authenticated;
 
--- Every 30 minutes; the function itself decides whether it is work time in London.
+-- Every minute; the function decides (work hours in London, 30 min since the latest entry or last check-in).
 select cron.unschedule('timelog-checkin') where exists (select 1 from cron.job where jobname = 'timelog-checkin');
-select cron.schedule('timelog-checkin', '0,30 * * * *', $$
+select cron.schedule('timelog-checkin', '* * * * *', $$
   select net.http_post(
     url := 'https://bvdzmqsfqmoatmgdhwfy.supabase.co/functions/v1/checkin',
     headers := jsonb_build_object('Content-Type', 'application/json',

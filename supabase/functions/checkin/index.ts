@@ -1,6 +1,9 @@
 // Time Log check-ins.
-//  - pg_cron calls this every 30 min (header x-cron-secret). During work hours it sends
-//    "Still on <last entry>?" to every device that turned check-ins on.
+//  - pg_cron calls this every minute (header x-cron-secret). In work hours, when the latest entry
+//    has run 30 min since it started (or since the last check-in about it), it sends
+//    "Still on <latest entry>?" to every device that turned check-ins on.
+//  - When a newer entry has been logged since an unanswered check-in, it sends a quiet refresh
+//    so the old question is replaced by the current task.
 //  - The service worker calls {id, answer:'yes'} when Max taps Yes.
 //  - The app calls {id, answer:'new', entry_id} after he logs something new from a check-in,
 //    and {test:true} (signed in) to send a test notification.
@@ -8,9 +11,9 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { sendPush, type Sub } from './webpush.ts';
 
 const TZ = 'Europe/London';
-// Check-in slots (minutes after midnight, London): 09:00–20:30 every 30 min, minus lunch 12–13 and dinner 17–18.
+// Work hours (minutes after midnight, London): 09:00–21:00 minus lunch 12–13 and dinner 17–18.
 const inWorkHours = (m: number) => m >= 9 * 60 && m < 21 * 60 && !(m >= 12 * 60 && m < 13 * 60) && !(m >= 17 * 60 && m < 18 * 60);
-const SKIP_IF_LOGGED_WITHIN = 10 * 60000;
+const ASK_AFTER = 30 * 60000;
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-cron-secret', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
@@ -53,20 +56,31 @@ async function lastEntry(userId: string) {
   return data?.[0] as { id: string; ts: number; text: string } | undefined;
 }
 
+const hhmm = (ms: number) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
+
 async function runCheckins(force = false) {
-  const m = Math.round(londonMinutes() / 30) * 30;   // the cron may fire a little late
-  if (!force && !inWorkHours(m)) return { skipped: 'outside work hours' };
+  const work = inWorkHours(londonMinutes());
   const { data: subs } = await db.from('push_subs').select('user_id');
   const users = [...new Set((subs || []).map(s => s.user_id))];
   const out: Record<string, unknown> = {};
   for (const userId of users) {
-    const { data: recent } = await db.from('checkins').select('id').eq('user_id', userId).gt('sent_at', new Date(Date.now() - 20 * 60000).toISOString()).limit(1);
-    if (!force && recent?.length) { out[userId] = 'already sent'; continue; }
     const last = await lastEntry(userId);
-    if (!force && last && Date.now() - last.ts < SKIP_IF_LOGGED_WITHIN) { out[userId] = 'logged recently'; continue; }
-    const { data: ci, error } = await db.from('checkins').insert({ user_id: userId, entry_id: last?.id ?? null, entry_text: last?.text ?? null }).select('id').single();
+    // 1. Unanswered check-ins about an older entry: mark them stale and refresh the devices.
+    const { data: stale } = await db.from('checkins').update({ superseded_at: new Date().toISOString() })
+      .eq('user_id', userId).is('answer', null).is('superseded_at', null)
+      .gt('sent_at', new Date(Date.now() - 3 * 3600000).toISOString())
+      .neq('entry_id', last?.id ?? '').select('id');
+    if (stale?.length && last) out[userId + ':refresh'] = await pushToUser(userId, { type: 'refresh', text: last.text, since: hhmm(last.ts) });
+    // 2. Ask when the latest entry has run 30 min since it started or since the last check-in about it.
+    if (!work && !force) continue;
+    if (!last) continue;
+    const { data: asked } = await db.from('checkins').select('sent_at').eq('user_id', userId).eq('entry_id', last.id)
+      .order('sent_at', { ascending: false }).limit(1);
+    const ref = Math.max(last.ts, asked?.[0] ? Date.parse(asked[0].sent_at) : 0);
+    if (!force && Date.now() - ref < ASK_AFTER) continue;
+    const { data: ci, error } = await db.from('checkins').insert({ user_id: userId, entry_id: last.id, entry_text: last.text }).select('id').single();
     if (error) { out[userId] = error.message; continue; }
-    out[userId] = await pushToUser(userId, { type: 'checkin', id: ci.id, text: last?.text ?? null, since: last?.ts ?? null });
+    out[userId] = await pushToUser(userId, { type: 'checkin', id: ci.id, text: last.text, since: hhmm(last.ts) });
   }
   return out;
 }
@@ -85,12 +99,14 @@ Deno.serve(async req => {
       const { data: u } = await db.auth.getUser(token);
       if (!u?.user) return json({ error: 'sign in first' }, 401);
       const last = await lastEntry(u.user.id);
-      return json(await pushToUser(u.user.id, { type: 'test', id: null, text: last?.text ?? null }));
+      return json(await pushToUser(u.user.id, { type: 'test', id: null, text: last?.text ?? null, since: last ? hhmm(last.ts) : null }));
     }
     if (typeof body.id === 'string' && (body.answer === 'yes' || body.answer === 'new')) {
-      const { data, error } = await db.from('checkins')
+      let q = db.from('checkins')
         .update({ answer: body.answer, answered_at: new Date().toISOString(), new_entry_id: typeof body.entry_id === 'string' ? body.entry_id : null })
-        .eq('id', body.id).is('answer', null).gt('sent_at', new Date(Date.now() - 3 * 3600000).toISOString()).select('id');
+        .eq('id', body.id).is('answer', null).gt('sent_at', new Date(Date.now() - 3 * 3600000).toISOString());
+      if (body.answer === 'yes') q = q.is('superseded_at', null);   // a 'Yes' to an out-of-date question means nothing
+      const { data, error } = await q.select('id');
       if (error) return json({ error: error.message }, 400);
       return json({ ok: true, updated: data.length });
     }
