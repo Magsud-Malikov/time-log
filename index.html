@@ -39,6 +39,46 @@
   #quick button.done { background:var(--accent); color:#0b1220; border-color:var(--accent); }
   body.open #quick { display:none; }
 
+  /* Timer: bottom 30% on a phone, a side column on a laptop */
+  #timer { position:fixed; left:0; right:0; bottom:0; height:30dvh; min-height:200px; overflow:hidden; background:#0d1420; border-top:1px solid var(--line);
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  body.open #timer, body.noTimer #timer { display:none; }
+  body:not(.open):not(.noTimer) { height:auto; padding-bottom:max(30dvh, 200px); }
+  body:not(.open):not(.noTimer) #home { min-height:calc(100dvh - max(30dvh, 200px)); }
+  #timer > * { position:relative; max-width:420px; }
+  #tFill { position:absolute; inset:0; max-width:none; background:#1e3a5f; transform:scaleX(var(--p,0)); transform-origin:left; }
+  #timer.late #tFill { background:#6b4410; }
+  #timer.over #tFill { background:#7f1d1d; }
+  #tTask { font-size:15px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #tTime { font-size:clamp(52px, 9dvh, 76px); line-height:1; font-weight:600; font-variant-numeric:tabular-nums; }
+  #timer.idle #tTime { color:var(--dim); }
+  #tInfo { font-size:14px; color:#d1d5db; }
+  #timer.over #tInfo { font-size:16px; color:var(--text); text-align:center; }
+  #tPick, #tNote { display:none; gap:8px; width:100%; justify-content:center; }
+  #timer.idle #tPick, #timer.over #tNote { display:flex; }
+  #tPick button, #tPick input { flex:1 1 0; min-width:0; max-width:72px; padding:10px 0; text-align:center; }
+  #tPick input { appearance:textfield; -moz-appearance:textfield; }
+  #tPick input::-webkit-inner-spin-button { display:none; }
+  #tNote input { flex:1; min-width:0; padding:10px 12px; }
+  #tNote button { padding:10px 16px; }
+  #tStop { position:absolute !important; top:8px; right:8px; border:none; background:none; padding:6px 12px; font-size:20px; line-height:1; }
+  #timer.idle #tStop, #timer.empty #tPick, #timer.empty #tTask { display:none; }
+  .note { display:block; color:var(--dim); font-size:14px; }
+  .wideOnly { display:none; }
+  @media (min-width:900px), (orientation:landscape) and (min-width:640px) {
+    #timer { top:0; left:auto; width:30%; height:auto; gap:18px; border-top:none; border-left:1px solid var(--line); }
+    body.timerLeft #timer { left:0; right:auto; border-left:none; border-right:1px solid var(--line); }
+    body:not(.open):not(.noTimer) { height:100%; padding-bottom:0; padding-right:30%; }
+    body.timerLeft:not(.open):not(.noTimer) { padding-right:0; padding-left:30%; }
+    body:not(.open):not(.noTimer) #home { min-height:100%; }
+    #tFill { transform:scaleY(var(--p,0)); transform-origin:bottom; }
+    #tTime { font-size:clamp(48px, 6.5vw, 110px); }
+    #tTask { font-size:18px; }
+    #timer.over #tNote { flex-wrap:wrap; }
+    #tNote input { flex:1 1 100%; }
+    .wideOnly { display:flex; }
+  }
+
   /* Menu panel (hidden until toggled) */
   #panel { display:none; max-width:640px; margin:0 auto; padding:0 16px 40px; }
   body.open #panel { display:block; }
@@ -79,6 +119,25 @@
   <ul id="todayList"></ul>
 </div>
 
+<section id="timer" class="idle empty" aria-label="Timer">
+  <div id="tFill"></div>
+  <button type="button" id="tStop" aria-label="Stop timer">&times;</button>
+  <div id="tTask"></div>
+  <div id="tTime" role="timer">0:00</div>
+  <div id="tInfo" aria-live="polite"></div>
+  <form id="tPick" autocomplete="off">
+    <button type="button" data-m="15">15</button>
+    <button type="button" data-m="30">30</button>
+    <button type="button" data-m="45">45</button>
+    <button type="button" data-m="60">60</button>
+    <input id="tMin" type="number" min="1" max="600" step="1" inputmode="numeric" placeholder="min" aria-label="Minutes" enterkeyhint="go">
+  </form>
+  <form id="tNote" autocomplete="off">
+    <input id="tText" aria-labelledby="tInfo" enterkeyhint="done">
+    <button class="primary" type="submit">Save</button>
+  </form>
+</section>
+
 <div id="panel">
   <div id="history">
     <div class="day">
@@ -90,6 +149,9 @@
     <p class="dim" id="total"></p>
     <p class="dim">Tap an entry to fix its text or time, or to delete it.</p>
     <label class="switch">Show today's log under the box <input type="checkbox" id="showToday"></label>
+    <label class="switch">Show the timer <input type="checkbox" id="showTimer"></label>
+    <div class="switch wideOnly" style="cursor:default">Timer side
+      <span class="row2" id="timerSide"><button type="button" data-side="left">Left</button><button type="button" data-side="right">Right</button></span></div>
     <h3>Quick buttons</h3>
     <input id="quickEdit" style="width:100%" placeholder="Work, Break, Food">
     <h3>Check-ins</h3>
@@ -142,7 +204,8 @@
 
 <script>
 const KEY = 'timelog.entries.v1';
-// store = every entry incl. deleted tombstones: {id, ts, text, u (last change ms), del?}
+// store = every entry incl. deleted tombstones: {id, ts, text, u (last change ms), del?, timer?, notes?}
+//   timer = {s: started (ms), m: minutes}; notes = [{s, e, m, t}], one per finished timer: what got done from s to e
 let store = load(), entries = [];
 store.forEach(e => { if (!e.u) e.u = e.ts; });
 refresh();
@@ -161,6 +224,8 @@ function hhmm(ms) { const d = new Date(ms); return pad(d.getHours())+':'+pad(d.g
 function localISO(ms) { const d = new Date(ms); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds()); }
 function dur(ms) { const m = Math.round(ms/60000); if (m < 60) return m+'m'; return Math.floor(m/60)+'h '+pad(m%60)+'m'; }
 function esc(s) { return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+const doneNotes = e => (Array.isArray(e.notes) ? e.notes : []).filter(n => n && n.t);
+const notesHtml = e => doneNotes(e).map(n => `<span class="note">${esc(String(n.t))}</span>`).join('');
 function nextTs(i) { return i+1 < entries.length ? entries[i+1].ts : null; }
 const $ = id => document.getElementById(id);
 
@@ -169,7 +234,7 @@ function logEntry(text) {
   const e = { id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), ts: Date.now(), text };
   touch(e); store.push(e); save();
   answerCheckin(e.id); closeCheckinNotes();
-  viewDay = startOfDay(Date.now()); editingId = null; renderHistory(); renderRange(); renderToday();
+  viewDay = startOfDay(Date.now()); editingId = null; renderHistory(); renderRange(); renderToday(); renderTimer();
 }
 $('add').addEventListener('submit', ev => {
   ev.preventDefault();
@@ -262,6 +327,85 @@ async function refreshPush() {
   }
 }
 
+/* ---------- Timer (belongs to the task running now, so it syncs with its entry) ---------- */
+const TIMER_KEY = 'timelog.showTimer', SIDE_KEY = 'timelog.timerSide', RANG_KEY = 'timelog.timerRang';
+const liveEntry = () => entries[entries.length - 1];
+const MIN = 60000;
+function clock(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return (h ? h + ':' + pad(m) : m) + ':' + pad(s % 60);
+}
+const pastSpan = m => m === 60 ? 'hour' : m === 1 ? 'minute' : m % 60 === 0 ? m / 60 + ' hours' : m + ' minutes';
+function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
+let noteFor = null;   // which timer the note box belongs to
+function renderTimer() {
+  const e = liveEntry(), t = e && e.timer, now = Date.now(), box = $('timer');
+  const gone = t ? now - t.s : 0, left = t ? t.m * MIN - gone : 0, over = !!t && left <= 0;
+  box.classList.toggle('empty', !e);
+  box.classList.toggle('idle', !t);
+  box.classList.toggle('late', !!t && !over && gone >= t.m * MIN * 0.75);
+  box.classList.toggle('over', over);
+  box.style.setProperty('--p', t ? Math.min(1, Math.max(0, gone / (t.m * MIN))).toFixed(4) : 0);
+  setText($('tTask'), e ? e.text : '');
+  setText($('tTime'), !e ? '0:00' : !t ? clock(now - e.ts) : over ? '+' + clock(-left) : clock(Math.ceil(left / 1000) * 1000));
+  setText($('tInfo'), !t ? '' : over ? `What have you done in the past ${pastSpan(t.m)}?` : `${Math.max(0, Math.floor(gone / MIN))} of ${t.m} min gone`);
+  const key = t ? e.id + ':' + t.s : null;
+  if (key !== noteFor) { noteFor = key; $('tText').value = ''; }
+  if (over && localStorage.getItem(RANG_KEY) !== key) { localStorage.setItem(RANG_KEY, key); if (-left < 2 * MIN) ring(e, t); }
+}
+function changeTimer(fn) {
+  const e = liveEntry(); if (!e) return;
+  fn(e); touch(e); save(); renderTimer(); renderToday();
+}
+function startTimer(m) {
+  if (!(m >= 1 && m <= 600)) return;
+  wakeAudio(); $('tMin').value = ''; $('tMin').blur();
+  changeTimer(e => { e.timer = { s: Date.now(), m }; });
+}
+$('tPick').addEventListener('click', ev => { const b = ev.target.closest('button[data-m]'); if (b) startTimer(+b.dataset.m); });
+$('tPick').addEventListener('submit', ev => { ev.preventDefault(); startTimer(Math.round(+$('tMin').value)); });
+$('tStop').onclick = () => { closeCheckinNotes(); changeTimer(e => { e.timer = null; }); };
+$('tNote').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const text = $('tText').value.trim(), e = liveEntry(); if (!text || !e || !e.timer) return;
+  closeCheckinNotes();
+  changeTimer(x => { x.notes = [...(x.notes || []), { s: x.timer.s, e: Date.now(), m: x.timer.m, t: text }]; x.timer = null; });
+  $('tText').blur(); markTimerAnswered(e.id);
+});
+// The end-of-timer notification is stored as a check-in: writing the note answers it.
+async function markTimerAnswered(entryId) {
+  if (!syncCfg) return;
+  try {
+    const rows = await api(`checkins?select=id&entry_id=eq.${encodeURIComponent(entryId)}&answer=is.null&order=sent_at.desc&limit=1`);
+    if (rows && rows[0]) await callFn({ id: rows[0].id, answer: 'yes' });
+  } catch {}
+}
+let audio = null;
+function wakeAudio() { try { audio = audio || new AudioContext(); audio.resume(); } catch {} }
+function ring(e, t) {
+  try {
+    if (audio && audio.state === 'running') [0, 0.25, 0.5].forEach(at => {
+      const o = audio.createOscillator(), g = audio.createGain(), s = audio.currentTime + at;
+      o.frequency.value = 880; g.gain.setValueAtTime(0.25, s); g.gain.exponentialRampToValueAtTime(0.001, s + 0.2);
+      o.connect(g).connect(audio.destination); o.start(s); o.stop(s + 0.2);
+    });
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  } catch {}
+  // With check-ins on, the server sends the notification (it works with the app closed). Otherwise show one from here.
+  if (document.hidden && pushOK && Notification.permission === 'granted' && localStorage.getItem(CI_KEY) !== 'on')
+    navigator.serviceWorker.ready.then(reg => reg.showNotification(`${t.m} min on ${e.text}`, { tag: 'checkin', renotify: true, icon: 'icon-192.png', badge: 'icon-192.png',
+      body: `What have you done in the past ${pastSpan(t.m)}?`, data: { id: null } })).catch(() => {});
+}
+function applyTimer() {
+  const on = localStorage.getItem(TIMER_KEY) !== 'off', leftSide = localStorage.getItem(SIDE_KEY) === 'left';
+  $('showTimer').checked = on;
+  document.body.classList.toggle('noTimer', !on);
+  document.body.classList.toggle('timerLeft', leftSide);
+  document.querySelectorAll('#timerSide button').forEach(b => b.classList.toggle('on', (b.dataset.side === 'left') === leftSide));
+}
+$('showTimer').onchange = () => { localStorage.setItem(TIMER_KEY, $('showTimer').checked ? 'on' : 'off'); applyTimer(); };
+$('timerSide').addEventListener('click', ev => { const d = ev.target.dataset.side; if (d) { localStorage.setItem(SIDE_KEY, d); applyTimer(); } });
+
 /* ---------- Menu toggle ---------- */
 $('menuBtn').onclick = () => {
   document.body.classList.toggle('open');
@@ -283,7 +427,7 @@ function renderToday() {
   entries.forEach((e, i) => {
     if (e.ts < start) return;
     const n = nextTs(i), live = n === null;
-    html += `<li class="entry${live?' live':''}"><span class="t">${hhmm(e.ts)}</span><span>${esc(e.text)}</span><span class="d">${live?'now · ':''}${dur((n ?? Date.now()) - e.ts)}</span></li>`;
+    html += `<li class="entry${live?' live':''}"><span class="t">${hhmm(e.ts)}</span><span>${esc(e.text)}${notesHtml(e)}</span><span class="d">${live?'now · ':''}${dur((n ?? Date.now()) - e.ts)}</span></li>`;
   });
   $('todayList').innerHTML = html;
 }
@@ -306,7 +450,7 @@ function renderHistory() {
         <div class="row"><input type="datetime-local" class="ed" step="60" value="${localISO(e.ts).slice(0,16)}" style="flex:1">
         <button class="primary" data-act="save">Save</button><button data-act="cancel">Cancel</button><button class="danger" data-act="del">Delete</button></div></li>`;
     } else {
-      html += `<li class="entry${live?' live':''}" data-id="${e.id}"><span class="t">${hhmm(e.ts)}</span><span>${esc(e.text)}</span><span class="d">${live?'now · ':''}${dur((n ?? Date.now()) - e.ts)}</span></li>`;
+      html += `<li class="entry${live?' live':''}" data-id="${e.id}"><span class="t">${hhmm(e.ts)}</span><span>${esc(e.text)}${notesHtml(e)}</span><span class="d">${live?'now · ':''}${dur((n ?? Date.now()) - e.ts)}</span></li>`;
     }
   });
   $('list').innerHTML = html || '<li class="dim" style="padding:12px 4px">Nothing logged.</li>';
@@ -326,7 +470,7 @@ $('list').addEventListener('click', ev => {
   } else if (act === 'del') {
     e.del = true; touch(e); save();
   }
-  editingId = null; renderHistory(); renderToday();
+  editingId = null; renderHistory(); renderToday(); renderTimer();
 });
 $('prev').onclick = () => { viewDay = addDays(viewDay,-1); editingId = null; renderHistory(); };
 $('next').onclick = () => { viewDay = addDays(viewDay, 1); editingId = null; renderHistory(); };
@@ -353,7 +497,7 @@ function rangeRows() {
   entries.forEach((e, i) => {
     if (e.ts < a || e.ts >= b) return;
     const n = nextTs(i);
-    out.push({ start: localISO(e.ts), end: n ? localISO(n) : '', minutes: n ? Math.round((n-e.ts)/60000) : '', activity: e.text });
+    out.push({ start: localISO(e.ts), end: n ? localISO(n) : '', minutes: n ? Math.round((n-e.ts)/60000) : '', activity: e.text, done: doneNotes(e).map(x => x.t).join('; ') });
   });
   return out;
 }
@@ -382,13 +526,13 @@ function fileStem() {
 }
 $('csv').onclick = () => {
   const q = v => /[",\n]/.test(String(v)) ? '"'+String(v).replace(/"/g,'""')+'"' : v;
-  const csv = ['start,end,minutes,activity', ...rangeRows().map(r => [r.start, r.end, r.minutes, r.activity].map(q).join(','))].join('\n');
+  const csv = ['start,end,minutes,activity,done', ...rangeRows().map(r => [r.start, r.end, r.minutes, r.activity, r.done].map(q).join(','))].join('\n');
   download(fileStem()+'.csv', 'text/csv', csv);
 };
 $('json').onclick = () => {
   const [a, b] = rangeBounds();
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const raw = entries.filter(e => e.ts >= a && e.ts < b).map(({id, ts, text}) => ({id, ts, text}));
+  const raw = entries.filter(e => e.ts >= a && e.ts < b).map(({id, ts, text, timer, notes}) => ({id, ts, text, timer: timer || undefined, notes: notes || undefined}));
   download(fileStem()+'.json', 'application/json', JSON.stringify({ timezone: tz, exported: localISO(Date.now()), entries: rangeRows(), raw }, null, 1));
 };
 $('importBtn').onclick = () => $('importFile').click();
@@ -398,8 +542,8 @@ $('importFile').onchange = async ev => {
     const data = JSON.parse(await f.text()), raw = Array.isArray(data) ? data : data.raw;
     const have = new Set(store.map(e => e.id));
     let added = 0;
-    for (const e of raw || []) if (e && e.id && typeof e.ts === 'number' && typeof e.text === 'string' && !have.has(e.id)) { const n = {id:e.id, ts:e.ts, text:e.text}; touch(n); store.push(n); added++; }
-    save(); renderHistory(); renderRange(); renderToday();
+    for (const e of raw || []) if (e && e.id && typeof e.ts === 'number' && typeof e.text === 'string' && !have.has(e.id)) { const n = {id:e.id, ts:e.ts, text:e.text, ...timerFields(e)}; touch(n); store.push(n); added++; }
+    save(); renderHistory(); renderRange(); renderToday(); renderTimer();
     $('importInfo').textContent = `Added ${added} new entries.`;
   } catch { $('importInfo').textContent = 'That file is not a Time Log JSON export.'; }
   ev.target.value = '';
@@ -429,12 +573,19 @@ async function api(path, opts = {}, retried) {
   const t = await r.text();
   return t ? JSON.parse(t) : null;
 }
+// Keep only well-formed timer data from outside (another device, a file).
+function timerFields(x) {
+  const out = {}, t = x.timer;
+  if (t && typeof t.s === 'number' && t.m >= 1) out.timer = { s: t.s, m: +t.m };
+  if (Array.isArray(x.notes) && x.notes.length) out.notes = x.notes;
+  return out;
+}
 function mergeIn(list) {
   const byId = new Map(store.map(e => [e.id, e]));
   let changed = false;
   for (const row of list || []) {
     if (!row || !row.id || typeof row.ts !== 'number') continue;
-    const r = { id: row.id, ts: row.ts, text: row.text || '', u: row.u || 0 }; if (row.del) r.del = true;
+    const r = { id: row.id, ts: row.ts, text: row.text || '', u: row.u || 0 }; if (row.del) r.del = true; Object.assign(r, timerFields(row));
     const l = byId.get(r.id);
     if (!l) { store.push(r); byId.set(r.id, r); changed = true; }
     else if (r.u > (l.u || 0)) { Object.keys(l).forEach(k => delete l[k]); Object.assign(l, r); changed = true; }
@@ -458,22 +609,21 @@ async function syncOnce() {
   const since = cur ? new Date(new Date(cur).getTime() - 60000).toISOString() : '1970-01-01T00:00:00Z';
   let newest = cur, changed = false;
   for (let offset = 0; ; offset += 1000) {
-    const rows = await api(`entries?select=id,ts,text,u,del,synced_at&synced_at=gt.${encodeURIComponent(since)}&order=synced_at.asc,id.asc&limit=1000&offset=${offset}`);
+    const rows = await api(`entries?select=id,ts,text,u,del,timer,notes,synced_at&synced_at=gt.${encodeURIComponent(since)}&order=synced_at.asc,id.asc&limit=1000&offset=${offset}`);
     if (mergeIn(rows)) changed = true;
     if (rows.length) newest = rows[rows.length - 1].synced_at;
     if (rows.length < 1000) break;
   }
   if (changed) { localStorage.setItem(KEY, JSON.stringify(store)); refresh(); }
   // 2. Push what changed on this device (the server keeps whichever change is newest)
-  const dirty = getJSON(DIRTY_KEY, []), byId = new Map(store.map(e => [e.id, e]));
-  const rows = dirty.map(id => byId.get(id)).filter(Boolean).map(e => ({ id: e.id, ts: e.ts, text: e.text, u: e.u || e.ts, del: !!e.del }));
+  const dirty = getJSON(DIRTY_KEY, []), rows = dirtyRows();
   for (let i = 0; i < rows.length; i += 500)
     await api('entries?on_conflict=id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows.slice(i, i + 500)) });
   const left = new Set(getJSON(DIRTY_KEY, [])); dirty.forEach(id => left.delete(id));   // keep ids changed during the push
   localStorage.setItem(DIRTY_KEY, JSON.stringify([...left]));
   if (newest) localStorage.setItem(CURSOR_KEY, newest);
   writeOutbox();
-  if (changed) { renderToday(); if (document.body.classList.contains('open') && !editingId) { renderHistory(); renderRange(); } }
+  if (changed) { renderToday(); renderTimer(); if (document.body.classList.contains('open') && !editingId) { renderHistory(); renderRange(); } }
 }
 function setSyncStatus(msg) {
   $('syncSetup').style.display = syncCfg ? 'none' : '';
@@ -503,7 +653,7 @@ function idbOpen() {
 }
 function dirtyRows() {
   const byId = new Map(store.map(e => [e.id, e]));
-  return getJSON(DIRTY_KEY, []).map(id => byId.get(id)).filter(Boolean).map(e => ({ id: e.id, ts: e.ts, text: e.text, u: e.u || e.ts, del: !!e.del }));
+  return getJSON(DIRTY_KEY, []).map(id => byId.get(id)).filter(Boolean).map(e => ({ id: e.id, ts: e.ts, text: e.text, u: e.u || e.ts, del: !!e.del, timer: e.timer || null, notes: e.notes || null }));
 }
 async function writeOutbox(register) {
   if (!syncCfg || !('indexedDB' in window)) return;
@@ -534,8 +684,9 @@ setInterval(() => scheduleSync(0), 2 * 60000);
 setSyncStatus(); scheduleSync(300);
 
 setInterval(() => { renderToday(); if (document.body.classList.contains('open') && !editingId) renderHistory(); }, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) renderToday(); });
-applyShowToday(); renderToday(); renderQuick(); renderCheckins(); takeCheckinParam();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderToday(); renderTimer(); } });
+setInterval(renderTimer, 1000);
+applyTimer(); renderTimer(); applyShowToday(); renderToday(); renderQuick(); renderCheckins(); takeCheckinParam();
 setTimeout(refreshPush, 3000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', ev => {
   if (ev.data && ev.data.checkin) { localStorage.setItem(PENDING_KEY, JSON.stringify({ id: ev.data.checkin, at: Date.now() })); takeCheckinParam(); }

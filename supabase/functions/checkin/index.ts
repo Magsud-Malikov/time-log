@@ -2,6 +2,8 @@
 //  - pg_cron calls this every minute (header x-cron-secret). In work hours, when the latest entry
 //    has run 30 min since it started (or since the last check-in about it), it sends
 //    "Still on <latest entry>?" to every device that turned check-ins on.
+//  - While a timer runs on the latest entry it stays quiet; when the timer ends it asks
+//    "What have you done in the past 30 minutes?" instead (at any hour, since Max set it).
 //  - When a newer entry has been logged since an unanswered check-in, it sends a quiet refresh
 //    so the old question is replaced by the current task.
 //  - The service worker calls {id, answer:'yes'} when Max taps Yes.
@@ -9,11 +11,11 @@
 //    and {test:true} (signed in) to send a test notification.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { sendPush, type Sub } from './webpush.ts';
+import { decide, pastSpan, type Entry } from './decide.ts';
 
 const TZ = 'Europe/London';
 // Work hours (minutes after midnight, London): 09:00–21:00 minus lunch 12–13 and dinner 17–18.
 const inWorkHours = (m: number) => m >= 9 * 60 && m < 21 * 60 && !(m >= 12 * 60 && m < 13 * 60) && !(m >= 17 * 60 && m < 18 * 60);
-const ASK_AFTER = 30 * 60000;
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-cron-secret', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
@@ -51,9 +53,9 @@ async function pushToUser(userId: string, data: Record<string, unknown>) {
 }
 
 async function lastEntry(userId: string) {
-  const { data } = await db.from('entries').select('id,ts,text').eq('user_id', userId).eq('del', false)
+  const { data } = await db.from('entries').select('id,ts,text,timer,notes').eq('user_id', userId).eq('del', false)
     .lte('ts', Date.now()).order('ts', { ascending: false }).limit(1);
-  return data?.[0] as { id: string; ts: number; text: string } | undefined;
+  return data?.[0] as Entry | undefined;
 }
 
 const hhmm = (ms: number) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
@@ -72,15 +74,17 @@ async function runCheckins(force = false) {
       .neq('entry_id', last?.id ?? '').select('id');
     if (stale?.length && last) out[userId + ':refresh'] = await pushToUser(userId, { type: 'refresh', text: last.text, since: hhmm(last.ts) });
     // 2. Ask when the latest entry has run 30 min since it started or since the last check-in about it.
-    if (!work && !force) continue;
+    //    A timer on that entry replaces this with one question when it ends.
     if (!last) continue;
     const { data: asked } = await db.from('checkins').select('sent_at').eq('user_id', userId).eq('entry_id', last.id)
       .order('sent_at', { ascending: false }).limit(1);
-    const ref = Math.max(last.ts, asked?.[0] ? Date.parse(asked[0].sent_at) : 0);
-    if (!force && Date.now() - ref < ASK_AFTER) continue;
+    const ask = force ? 'checkin' : decide(last, asked?.[0] ? Date.parse(asked[0].sent_at) : 0, Date.now(), work);
+    if (!ask) continue;
     const { data: ci, error } = await db.from('checkins').insert({ user_id: userId, entry_id: last.id, entry_text: last.text }).select('id').single();
     if (error) { out[userId] = error.message; continue; }
-    out[userId] = await pushToUser(userId, { type: 'checkin', id: ci.id, text: last.text, since: hhmm(last.ts) });
+    out[userId] = await pushToUser(userId, ask === 'timer'
+      ? { type: 'timer', text: last.text, minutes: last.timer!.m, span: pastSpan(last.timer!.m) }
+      : { type: 'checkin', id: ci.id, text: last.text, since: hhmm(last.ts) });
   }
   return out;
 }

@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION when the app files change.
-const VERSION = 'timelog-v9';
+const VERSION = 'timelog-v10';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const FN_URL = 'https://bvdzmqsfqmoatmgdhwfy.supabase.co/functions/v1/checkin';
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });
@@ -17,6 +17,7 @@ self.addEventListener('fetch', e => {
 });
 
 // Check-in: "Still on <latest entry>?"  Yes = keep going. Something else / tap = open the app to type it.
+// Timer: a timer ran out. Tapping opens the app, which asks what got done.
 // Refresh: a newer entry was logged, so replace an open check-in with the current task (quietly).
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data.json(); } catch {}
@@ -27,6 +28,14 @@ self.addEventListener('push', e => {
       return self.registration.showNotification(`Now: ${d.text}`, {
         tag: 'checkin', renotify: false, silent: true, icon: 'icon-192.png', badge: 'icon-192.png',
         body: d.since ? 'since ' + d.since : '', data: { id: null },
+      });
+    }
+    if (d.type === 'timer') {
+      const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      if (wins.some(w => w.visibilityState === 'visible')) return;   // the app is on screen and already asking
+      return self.registration.showNotification(`${d.minutes} min on ${d.text}`, {
+        tag: 'checkin', renotify: true, requireInteraction: true, icon: 'icon-192.png', badge: 'icon-192.png',
+        body: `What have you done in the past ${d.span}?`, data: { id: null },
       });
     }
     return self.registration.showNotification(d.text ? `Still on ${d.text}?` : 'What are you doing now?', {
