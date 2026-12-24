@@ -40,20 +40,25 @@
   body.open #quick { display:none; }
 
   /* Timer: bottom 30% on a phone, a side column on a laptop */
-  #timer { position:fixed; left:0; right:0; bottom:0; height:30dvh; min-height:200px; overflow:hidden; background:#0d1420; border-top:1px solid var(--line);
-    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  #timer { position:fixed; left:0; right:0; bottom:0; height:30dvh; min-height:210px; overflow:hidden; background:#0d1420; border-top:1px solid var(--line);
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:50px 16px calc(10px + env(safe-area-inset-bottom)); }
   body.open #timer, body.noTimer #timer { display:none; }
-  body:not(.open):not(.noTimer) { height:auto; padding-bottom:max(30dvh, 200px); }
-  body:not(.open):not(.noTimer) #home { min-height:calc(100dvh - max(30dvh, 200px)); }
+  body:not(.open):not(.noTimer) { height:auto; padding-bottom:max(30dvh, 210px); }
+  body:not(.open):not(.noTimer) #home { min-height:calc(100dvh - max(30dvh, 210px)); }
   #timer > * { position:relative; max-width:420px; }
   #tFill { position:absolute; inset:0; max-width:none; background:#1e3a5f; transform:scaleX(var(--p,0)); transform-origin:left; }
   #timer.late #tFill { background:#6b4410; }
   #timer.over #tFill { background:#7f1d1d; }
-  #tTask { font-size:15px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #tStart, #tEnd { position:absolute !important; top:10px; padding:6px 12px; font-size:14px; }
+  #tStart { left:12px; } #tEnd { right:12px; }
+  #timer button:disabled { opacity:.35; cursor:default; }
+  #tStart:not(:disabled), #tEnd:not(:disabled) { border-color:var(--accent); }
+  #tInfoRow { display:flex; align-items:center; gap:4px; min-height:20px; }
+  #tTask { position:absolute !important; top:16px; left:118px; right:118px; text-align:center; font-size:15px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #tTime { font-size:clamp(52px, 9dvh, 76px); line-height:1; font-weight:600; font-variant-numeric:tabular-nums; }
-  #timer.idle #tTime { color:var(--dim); }
+  #timer.idle:not(.counting) #tTime { color:var(--dim); }
   #tInfo { font-size:14px; color:#d1d5db; }
-  #timer.over #tInfo { font-size:16px; color:var(--text); text-align:center; }
+  #timer.over #tInfo { font-size:14.5px; color:var(--text); text-align:center; }
   #tPick, #tNote { display:none; gap:8px; width:100%; justify-content:center; }
   #timer.idle #tPick, #timer.over #tNote { display:flex; }
   #tPick button, #tPick input { flex:1 1 0; min-width:0; max-width:72px; padding:10px 0; text-align:center; }
@@ -61,19 +66,20 @@
   #tPick input::-webkit-inner-spin-button { display:none; }
   #tNote input { flex:1; min-width:0; padding:10px 12px; }
   #tNote button { padding:10px 16px; }
-  #tStop { position:absolute !important; top:8px; right:8px; border:none; background:none; padding:6px 12px; font-size:20px; line-height:1; }
+  #tStop { border:none; background:none; padding:2px 4px; font-size:18px; line-height:1; }
   #timer.idle #tStop, #timer.empty #tPick, #timer.empty #tTask { display:none; }
   .note { display:block; color:var(--dim); font-size:14px; }
   .wideOnly { display:none; }
   @media (min-width:900px), (orientation:landscape) and (min-width:640px) {
-    #timer { top:0; left:auto; width:30%; height:auto; gap:18px; border-top:none; border-left:1px solid var(--line); }
+    #timer { top:0; left:auto; width:30%; height:auto; gap:18px; padding-top:12px; border-top:none; border-left:1px solid var(--line); }
     body.timerLeft #timer { left:0; right:auto; border-left:none; border-right:1px solid var(--line); }
     body:not(.open):not(.noTimer) { height:100%; padding-bottom:0; padding-right:30%; }
     body.timerLeft:not(.open):not(.noTimer) { padding-right:0; padding-left:30%; }
     body:not(.open):not(.noTimer) #home { min-height:100%; }
     #tFill { transform:scaleY(var(--p,0)); transform-origin:bottom; }
     #tTime { font-size:clamp(48px, 6.5vw, 110px); }
-    #tTask { font-size:18px; }
+    #tStart, #tEnd { top:14px; padding:8px 14px; font-size:15px; }
+    #tTask { position:relative !important; top:auto; left:auto; right:auto; font-size:18px; }
     #timer.over #tNote { flex-wrap:wrap; }
     #tNote input { flex:1 1 100%; }
     .wideOnly { display:flex; }
@@ -121,10 +127,11 @@
 
 <section id="timer" class="idle empty" aria-label="Timer">
   <div id="tFill"></div>
-  <button type="button" id="tStop" aria-label="Stop timer">&times;</button>
+  <button type="button" id="tStart">Start count</button>
+  <button type="button" id="tEnd">End count</button>
   <div id="tTask"></div>
   <div id="tTime" role="timer">0:00</div>
-  <div id="tInfo" aria-live="polite"></div>
+  <div id="tInfoRow"><span id="tInfo" aria-live="polite"></span><button type="button" id="tStop" aria-label="Stop timer">&times;</button></div>
   <form id="tPick" autocomplete="off">
     <button type="button" data-m="15">15</button>
     <button type="button" data-m="30">30</button>
@@ -204,8 +211,9 @@
 
 <script>
 const KEY = 'timelog.entries.v1';
-// store = every entry incl. deleted tombstones: {id, ts, text, u (last change ms), del?, timer?, notes?}
+// store = every entry incl. deleted tombstones: {id, ts, text, u (last change ms), del?, timer?, notes?, counts?}
 //   timer = {s: started (ms), m: minutes}; notes = [{s, e, m, t}], one per finished timer: what got done from s to e
+//   counts = [{s, e}]: Start count to End count on this task (e missing = still counting). Other entries logged meanwhile are notes within it.
 let store = load(), entries = [];
 store.forEach(e => { if (!e.u) e.u = e.ts; });
 refresh();
@@ -225,7 +233,8 @@ function localISO(ms) { const d = new Date(ms); return d.getFullYear()+'-'+pad(d
 function dur(ms) { const m = Math.round(ms/60000); if (m < 60) return m+'m'; return Math.floor(m/60)+'h '+pad(m%60)+'m'; }
 function esc(s) { return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 const doneNotes = e => (Array.isArray(e.notes) ? e.notes : []).filter(n => n && n.t);
-const notesHtml = e => doneNotes(e).map(n => `<span class="note">${esc(String(n.t))}</span>`).join('');
+const countMs = e => (Array.isArray(e.counts) ? e.counts : []).reduce((n, c) => n + (c.e || Date.now()) - c.s, 0);
+const notesHtml = e => (countMs(e) ? `<span class="note">Count: ${dur(countMs(e))}</span>` : '') + doneNotes(e).map(n => `<span class="note">${esc(String(n.t))}</span>`).join('');
 function nextTs(i) { return i+1 < entries.length ? entries[i+1].ts : null; }
 const $ = id => document.getElementById(id);
 
@@ -327,9 +336,15 @@ async function refreshPush() {
   }
 }
 
-/* ---------- Timer (belongs to the task running now, so it syncs with its entry) ---------- */
+/* ---------- Count and timer (stored on the task they belong to, so they sync with it) ---------- */
 const TIMER_KEY = 'timelog.showTimer', SIDE_KEY = 'timelog.timerSide', RANG_KEY = 'timelog.timerRang';
-const liveEntry = () => entries[entries.length - 1];
+const openCount = e => (e.counts || []).find(c => !c.e);
+// The timer panel follows the task being counted, however much is logged meanwhile. With no count, it follows the latest entry.
+function focusEntry() {
+  let best = null;
+  for (const e of entries) if (openCount(e) && (!best || openCount(e).s > openCount(best).s)) best = e;
+  return best || entries[entries.length - 1];
+}
 const MIN = 60000;
 function clock(ms) {
   const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
@@ -339,35 +354,61 @@ const pastSpan = m => m === 60 ? 'hour' : m === 1 ? 'minute' : m % 60 === 0 ? m 
 function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
 let noteFor = null;   // which timer the note box belongs to
 function renderTimer() {
-  const e = liveEntry(), t = e && e.timer, now = Date.now(), box = $('timer');
+  const e = focusEntry(), t = e && e.timer, c = e && openCount(e), now = Date.now(), box = $('timer');
   const gone = t ? now - t.s : 0, left = t ? t.m * MIN - gone : 0, over = !!t && left <= 0;
   box.classList.toggle('empty', !e);
   box.classList.toggle('idle', !t);
+  box.classList.toggle('counting', !!c);
   box.classList.toggle('late', !!t && !over && gone >= t.m * MIN * 0.75);
   box.classList.toggle('over', over);
   box.style.setProperty('--p', t ? Math.min(1, Math.max(0, gone / (t.m * MIN))).toFixed(4) : 0);
   setText($('tTask'), e ? e.text : '');
-  setText($('tTime'), !e ? '0:00' : !t ? clock(now - e.ts) : over ? '+' + clock(-left) : clock(Math.ceil(left / 1000) * 1000));
-  setText($('tInfo'), !t ? '' : over ? `What have you done in the past ${pastSpan(t.m)}?` : `${Math.max(0, Math.floor(gone / MIN))} of ${t.m} min gone`);
+  setText($('tTime'), !e ? '0:00' : !t ? clock(now - (c ? c.s : e.ts)) : over ? '+' + clock(-left) : clock(Math.ceil(left / 1000) * 1000));
+  $('tStart').disabled = !!c; $('tEnd').disabled = !c;
+  const total = c && t && t.s - c.s >= MIN ? ` · ${dur(now - c.s)} in total` : '';
+  setText($('tInfo'), !t ? endedInfo(c) : over ? `What have you done in the past ${pastSpan(t.m)}?` : `${Math.max(0, Math.floor(gone / MIN))} of ${t.m} min gone${total}`);
   const key = t ? e.id + ':' + t.s : null;
   if (key !== noteFor) { noteFor = key; $('tText').value = ''; }
   if (over && localStorage.getItem(RANG_KEY) !== key) { localStorage.setItem(RANG_KEY, key); if (-left < 2 * MIN) ring(e, t); }
 }
+// Right after End count: say how long it was, until the next thing is logged.
+function endedInfo(counting) {
+  const last = entries[entries.length - 1]; if (counting || !last) return '';
+  let done = null;
+  for (const e of entries) for (const c of e.counts || []) if (c.e && c.e >= last.ts && (!done || c.e > done.e)) done = c;
+  return done ? `Count ended: ${dur(done.e - done.s)}` : '';
+}
+function startCount(e) { e.counts = [...(e.counts || []), { s: Date.now() }]; }
+$('tStart').onclick = () => {
+  const inp = $('text'), text = inp.value.trim();
+  if (text) { logEntry(text); inp.value = ''; }   // typed but not logged yet: that is the task to count
+  if (!entries.length) return inp.focus();
+  changeTimer(e => { if (!openCount(e)) startCount(e); });
+};
+$('tEnd').onclick = () => {
+  const now = Date.now(), text = $('tText').value.trim();
+  closeCheckinNotes();
+  entries.filter(openCount).forEach(e => {
+    if (e.timer && text && e === focusEntry()) e.notes = [...(e.notes || []), { s: e.timer.s, e: now, m: e.timer.m, t: text }];
+    e.counts = e.counts.map(c => c.e ? c : { s: c.s, e: now }); e.timer = null; touch(e);
+  });
+  save(); renderTimer(); renderToday();
+};
 function changeTimer(fn) {
-  const e = liveEntry(); if (!e) return;
+  const e = focusEntry(); if (!e) return;
   fn(e); touch(e); save(); renderTimer(); renderToday();
 }
 function startTimer(m) {
   if (!(m >= 1 && m <= 600)) return;
   wakeAudio(); $('tMin').value = ''; $('tMin').blur();
-  changeTimer(e => { e.timer = { s: Date.now(), m }; });
+  changeTimer(e => { if (!openCount(e)) startCount(e); e.timer = { s: Date.now(), m }; });   // a timer also starts the count, so logging doesn't reset it
 }
 $('tPick').addEventListener('click', ev => { const b = ev.target.closest('button[data-m]'); if (b) startTimer(+b.dataset.m); });
 $('tPick').addEventListener('submit', ev => { ev.preventDefault(); startTimer(Math.round(+$('tMin').value)); });
 $('tStop').onclick = () => { closeCheckinNotes(); changeTimer(e => { e.timer = null; }); };
 $('tNote').addEventListener('submit', ev => {
   ev.preventDefault();
-  const text = $('tText').value.trim(), e = liveEntry(); if (!text || !e || !e.timer) return;
+  const text = $('tText').value.trim(), e = focusEntry(); if (!text || !e || !e.timer) return;
   closeCheckinNotes();
   changeTimer(x => { x.notes = [...(x.notes || []), { s: x.timer.s, e: Date.now(), m: x.timer.m, t: text }]; x.timer = null; });
   $('tText').blur(); markTimerAnswered(e.id);
@@ -497,7 +538,7 @@ function rangeRows() {
   entries.forEach((e, i) => {
     if (e.ts < a || e.ts >= b) return;
     const n = nextTs(i);
-    out.push({ start: localISO(e.ts), end: n ? localISO(n) : '', minutes: n ? Math.round((n-e.ts)/60000) : '', activity: e.text, done: doneNotes(e).map(x => x.t).join('; ') });
+    out.push({ start: localISO(e.ts), end: n ? localISO(n) : '', minutes: n ? Math.round((n-e.ts)/60000) : '', activity: e.text, done: doneNotes(e).map(x => x.t).join('; '), count_minutes: e.counts ? Math.round(countMs(e)/60000) : '' });
   });
   return out;
 }
@@ -526,13 +567,13 @@ function fileStem() {
 }
 $('csv').onclick = () => {
   const q = v => /[",\n]/.test(String(v)) ? '"'+String(v).replace(/"/g,'""')+'"' : v;
-  const csv = ['start,end,minutes,activity,done', ...rangeRows().map(r => [r.start, r.end, r.minutes, r.activity, r.done].map(q).join(','))].join('\n');
+  const csv = ['start,end,minutes,activity,done,count_minutes', ...rangeRows().map(r => [r.start, r.end, r.minutes, r.activity, r.done, r.count_minutes].map(q).join(','))].join('\n');
   download(fileStem()+'.csv', 'text/csv', csv);
 };
 $('json').onclick = () => {
   const [a, b] = rangeBounds();
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const raw = entries.filter(e => e.ts >= a && e.ts < b).map(({id, ts, text, timer, notes}) => ({id, ts, text, timer: timer || undefined, notes: notes || undefined}));
+  const raw = entries.filter(e => e.ts >= a && e.ts < b).map(({id, ts, text, timer, notes, counts}) => ({id, ts, text, timer: timer || undefined, notes: notes || undefined, counts: counts || undefined}));
   download(fileStem()+'.json', 'application/json', JSON.stringify({ timezone: tz, exported: localISO(Date.now()), entries: rangeRows(), raw }, null, 1));
 };
 $('importBtn').onclick = () => $('importFile').click();
@@ -578,6 +619,7 @@ function timerFields(x) {
   const out = {}, t = x.timer;
   if (t && typeof t.s === 'number' && t.m >= 1) out.timer = { s: t.s, m: +t.m };
   if (Array.isArray(x.notes) && x.notes.length) out.notes = x.notes;
+  if (Array.isArray(x.counts)) { const c = x.counts.filter(c => c && typeof c.s === 'number'); if (c.length) out.counts = c; }
   return out;
 }
 function mergeIn(list) {
@@ -609,7 +651,7 @@ async function syncOnce() {
   const since = cur ? new Date(new Date(cur).getTime() - 60000).toISOString() : '1970-01-01T00:00:00Z';
   let newest = cur, changed = false;
   for (let offset = 0; ; offset += 1000) {
-    const rows = await api(`entries?select=id,ts,text,u,del,timer,notes,synced_at&synced_at=gt.${encodeURIComponent(since)}&order=synced_at.asc,id.asc&limit=1000&offset=${offset}`);
+    const rows = await api(`entries?select=id,ts,text,u,del,timer,notes,counts,synced_at&synced_at=gt.${encodeURIComponent(since)}&order=synced_at.asc,id.asc&limit=1000&offset=${offset}`);
     if (mergeIn(rows)) changed = true;
     if (rows.length) newest = rows[rows.length - 1].synced_at;
     if (rows.length < 1000) break;
@@ -653,7 +695,7 @@ function idbOpen() {
 }
 function dirtyRows() {
   const byId = new Map(store.map(e => [e.id, e]));
-  return getJSON(DIRTY_KEY, []).map(id => byId.get(id)).filter(Boolean).map(e => ({ id: e.id, ts: e.ts, text: e.text, u: e.u || e.ts, del: !!e.del, timer: e.timer || null, notes: e.notes || null }));
+  return getJSON(DIRTY_KEY, []).map(id => byId.get(id)).filter(Boolean).map(e => ({ id: e.id, ts: e.ts, text: e.text, u: e.u || e.ts, del: !!e.del, timer: e.timer || null, notes: e.notes || null, counts: e.counts || null }));
 }
 async function writeOutbox(register) {
   if (!syncCfg || !('indexedDB' in window)) return;

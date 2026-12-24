@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION when the app files change.
-const VERSION = 'timelog-v10';
+const VERSION = 'timelog-v11';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const FN_URL = 'https://bvdzmqsfqmoatmgdhwfy.supabase.co/functions/v1/checkin';
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });

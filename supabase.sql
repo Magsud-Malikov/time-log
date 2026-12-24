@@ -10,6 +10,8 @@ create table if not exists public.entries (
 );
 -- Timers (added 2026-12-24): timer = {s: started ms, m: minutes}; notes = [{s, e, m, t: what got done}]
 alter table public.entries add column if not exists timer jsonb, add column if not exists notes jsonb;
+-- counts = [{s, e}]: Start count to End count on this task (ms); no e = still counting
+alter table public.entries add column if not exists counts jsonb;
 alter table public.entries enable row level security;
 drop policy if exists "own rows" on public.entries;
 create policy "own rows" on public.entries for all to authenticated

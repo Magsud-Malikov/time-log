@@ -4,6 +4,7 @@
 //    "Still on <latest entry>?" to every device that turned check-ins on.
 //  - While a timer runs on the latest entry it stays quiet; when the timer ends it asks
 //    "What have you done in the past 30 minutes?" instead (at any hour, since Max set it).
+//  - During a count (Start count to End count) all of this is about the counted task, not quick logs.
 //  - When a newer entry has been logged since an unanswered check-in, it sends a quiet refresh
 //    so the old question is replaced by the current task.
 //  - The service worker calls {id, answer:'yes'} when Max taps Yes.
@@ -11,7 +12,7 @@
 //    and {test:true} (signed in) to send a test notification.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { sendPush, type Sub } from './webpush.ts';
-import { decide, pastSpan, type Entry } from './decide.ts';
+import { decide, focus, pastSpan, type Entry } from './decide.ts';
 
 const TZ = 'Europe/London';
 // Work hours (minutes after midnight, London): 09:00–21:00 minus lunch 12–13 and dinner 17–18.
@@ -52,10 +53,12 @@ async function pushToUser(userId: string, data: Record<string, unknown>) {
   return results;
 }
 
-async function lastEntry(userId: string) {
-  const { data } = await db.from('entries').select('id,ts,text,timer,notes').eq('user_id', userId).eq('del', false)
-    .lte('ts', Date.now()).order('ts', { ascending: false }).limit(1);
-  return data?.[0] as Entry | undefined;
+async function current(userId: string) {
+  const mine = () => db.from('entries').select('id,ts,text,timer,notes,counts').eq('user_id', userId).eq('del', false)
+    .lte('ts', Date.now()).order('ts', { ascending: false });
+  const [{ data: latest }, { data: counted }] = await Promise.all([mine().limit(1), mine().not('counts', 'is', null).limit(50)]);
+  const newest = latest?.[0] as Entry | undefined;
+  return { last: focus(newest, (counted ?? []) as Entry[]), lastLog: newest?.ts ?? 0 };
 }
 
 const hhmm = (ms: number) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
@@ -66,7 +69,7 @@ async function runCheckins(force = false) {
   const users = [...new Set((subs || []).map(s => s.user_id))];
   const out: Record<string, unknown> = {};
   for (const userId of users) {
-    const last = await lastEntry(userId);
+    const { last, lastLog } = await current(userId);
     // 1. Unanswered check-ins about an older entry: mark them stale and refresh the devices.
     const { data: stale } = await db.from('checkins').update({ superseded_at: new Date().toISOString() })
       .eq('user_id', userId).is('answer', null).is('superseded_at', null)
@@ -78,7 +81,7 @@ async function runCheckins(force = false) {
     if (!last) continue;
     const { data: asked } = await db.from('checkins').select('sent_at').eq('user_id', userId).eq('entry_id', last.id)
       .order('sent_at', { ascending: false }).limit(1);
-    const ask = force ? 'checkin' : decide(last, asked?.[0] ? Date.parse(asked[0].sent_at) : 0, Date.now(), work);
+    const ask = force ? 'checkin' : decide(last, lastLog, asked?.[0] ? Date.parse(asked[0].sent_at) : 0, Date.now(), work);
     if (!ask) continue;
     const { data: ci, error } = await db.from('checkins').insert({ user_id: userId, entry_id: last.id, entry_text: last.text }).select('id').single();
     if (error) { out[userId] = error.message; continue; }
@@ -102,7 +105,7 @@ Deno.serve(async req => {
       const token = (req.headers.get('authorization') || '').replace(/^Bearer /, '');
       const { data: u } = await db.auth.getUser(token);
       if (!u?.user) return json({ error: 'sign in first' }, 401);
-      const last = await lastEntry(u.user.id);
+      const { last } = await current(u.user.id);
       return json(await pushToUser(u.user.id, { type: 'test', id: null, text: last?.text ?? null, since: last ? hhmm(last.ts) : null }));
     }
     if (typeof body.id === 'string' && (body.answer === 'yes' || body.answer === 'new')) {
