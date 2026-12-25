@@ -733,6 +733,39 @@ setTimeout(refreshPush, 3000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', ev => {
   if (ev.data && ev.data.checkin) { localStorage.setItem(PENDING_KEY, JSON.stringify({ id: ev.data.checkin, at: Date.now() })); takeCheckinParam(); }
 });
+
+/* ---------- Self-update: load a newer published version once nothing would be interrupted ---------- */
+const APP_VERSION = 12;   // bump together with VERSION in sw.js
+const TRIED_KEY = 'timelog.updateTried';
+let newVersion = 0, lastInput = Date.now();
+['keydown', 'input', 'pointerdown', 'scroll'].forEach(t => window.addEventListener(t, () => { lastInput = Date.now(); }, { passive: true, capture: true }));
+async function checkUpdate() {
+  if (!navigator.onLine) return;
+  try {
+    const m = /const APP_VERSION = (\d+)/.exec(await (await fetch('index.html', { cache: 'no-cache' })).text());
+    if (m && +m[1] > APP_VERSION) { newVersion = +m[1]; tryUpdate(); }
+  } catch {}
+}
+function canReload() {
+  const e = focusEntry(), t = e && e.timer;
+  return !syncing && !editingId && !document.body.classList.contains('open')
+    && !['text', 'tText', 'tMin'].some(id => $(id).value)
+    && !(t && Date.now() < t.s + t.m * MIN)   // a running timer needs this page to chime
+    && (document.hidden || Date.now() - lastInput > 30000);
+}
+function tryUpdate() {
+  if (!newVersion || !canReload()) return;
+  // If the reload brings back the old page (slow publishing), wait 10 minutes instead of looping.
+  const tried = getJSON(TRIED_KEY, null);
+  if (tried && tried.v === newVersion && Date.now() - tried.at < 10 * MIN) return;
+  localStorage.setItem(TRIED_KEY, JSON.stringify({ v: newVersion, at: Date.now() }));
+  location.reload();
+}
+setInterval(tryUpdate, 5000);
+setInterval(checkUpdate, 10 * MIN);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); else tryUpdate(); });
+setTimeout(checkUpdate, 5000);
+
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
