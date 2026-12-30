@@ -541,29 +541,39 @@ function guessKind(text) {
   const t = text.trim().toLowerCase();
   if (/^(ok(ay)?[,.]?\s+)?(now\s+)?(i('ve| have)?\s+)?(just\s+)?(completed|finished|done)\b/.test(t) || /\b(done|completed|finished)[.!]*$/.test(t)) return 'done';
   if (/^(i('m| am| was|'ve| have)?\s+)?(just\s+)?((got|getting|get|been)\s+)?distracted\b/.test(t)) return 'distracted';
-  if (/^((a|quick|short|tea|walk|coffee|lunch|having|taking)\s+)*break\b/.test(t) || /^(food|lunch|dinner)\b/.test(t)) return 'break';
+  if (/^(food|lunch|dinner)\b/.test(t) || isBreak(t)) return 'break';
   if (/^unexpected\b/.test(t)) return 'unexpected';
   return 'note';
 }
+// "water break", "going upstairs for tea break", "gonna take a shit". Not "back from the walk break", "cleaning the toilet" or "break down the plan".
+function isBreak(t) {
+  const start = /^((ok(ay)?|now|i'?m|i am|just|quick(ly)?|short)[,.]?\s+)*/, rest = t.replace(start, '');
+  const what = String.raw`(break(?!\s+(down|into|up|through|out|the)\b)|toilet|bathroom|loo|shit|pee)\b`;
+  if (new RegExp(String.raw`^((a|tea|walk|walking|coffee|water|lunch)\s+)*` + what).test(rest)) return true;
+  const m = new RegExp(String.raw`^(going|gonna|went|taking|take|having|walking|upstairs|downstairs)\b(.{0,40}?)\b` + what).exec(rest);
+  return !!m && !/\b(after|from|back|clean|cleaning|fix|fixing|work|continue)\b/.test(m[2]);
+}
 const kindOf = e => Object.hasOwn(KINDS, e.kind) ? e.kind : guessKind(e.text);
 // Time rules: distracted / unexpected / break run from their log until the next one. Done covers the time since the
-// previous Done (or the session's start), without those off-task stretches. Notes have no time of their own.
+// previous log (or the session's start); right after an off-task log it has none, as that time is already counted there. Notes have no time.
 function sessionItems(s) {
   const now = Date.now(), segs = s.counts.map(c => [c.s, c.e || now]);
   const kids = entries.filter(e => sessionOf.get(e.id) === s);
-  const off = [], items = [];
+  const items = [];
   const overlap = (a, b, list) => list.reduce((n, [x, y]) => n + Math.max(0, Math.min(b, y) - Math.max(a, x)), 0);
   kids.forEach((e, i) => {
     const kind = kindOf(e), it = { id: e.id, at: e.ts, text: e.text, kind, ms: null };
     if (OFF.includes(kind)) {
       const seg = segs.find(([a, b]) => e.ts > a && e.ts <= b) || [0, e.ts];
       const end = Math.min(seg[1], kids[i+1] ? kids[i+1].ts : Infinity);
-      off.push([e.ts, end]); it.ms = end - e.ts;
+      it.ms = end - e.ts;
     }
     items.push(it);
   });
-  let from = -Infinity;
-  for (const it of items) if (it.kind === 'done') { it.ms = overlap(from, it.at, segs) - overlap(from, it.at, off); from = it.at; }
+  items.forEach((it, i) => {
+    const prev = items[i-1];
+    if (it.kind === 'done' && !(prev && OFF.includes(prev.kind))) it.ms = overlap(prev ? prev.at : -Infinity, it.at, segs);
+  });
   for (const n of doneNotes(s)) items.push({ at: n.e, text: String(n.t), kind: 'timer', ms: n.e - n.s });
   const total = countMs(s), sums = {};
   for (const it of items) if (OFF.includes(it.kind)) sums[it.kind] = (sums[it.kind] || 0) + it.ms;
@@ -866,7 +876,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
 });
 
 /* ---------- Self-update: load a newer published version once nothing would be interrupted ---------- */
-const APP_VERSION = 14;   // bump together with VERSION in sw.js
+const APP_VERSION = 15;   // bump together with VERSION in sw.js
 const TRIED_KEY = 'timelog.updateTried';
 let newVersion = 0, lastInput = Date.now();
 ['keydown', 'input', 'pointerdown', 'scroll'].forEach(t => window.addEventListener(t, () => { lastInput = Date.now(); }, { passive: true, capture: true }));
