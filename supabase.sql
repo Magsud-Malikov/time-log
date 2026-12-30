@@ -12,6 +12,8 @@ create table if not exists public.entries (
 alter table public.entries add column if not exists timer jsonb, add column if not exists notes jsonb;
 -- counts = [{s, e}]: Start count to End count on this task (ms); no e = still counting
 alter table public.entries add column if not exists counts jsonb;
+-- kind = what an entry logged during a count was: note, done, distracted, unexpected or break
+alter table public.entries add column if not exists kind text;
 alter table public.entries enable row level security;
 drop policy if exists "own rows" on public.entries;
 create policy "own rows" on public.entries for all to authenticated
