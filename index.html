@@ -88,7 +88,7 @@
   .tog { border:none; background:none; padding:0 2px 0 8px; color:var(--dim); font-size:14px; }
   .sum { padding:4px 0; }
   .note { display:block; color:var(--dim); font-size:14px; }
-  .wideOnly { display:none; }
+  .switch.wideOnly { display:none; }
   @media (min-width:900px), (orientation:landscape) and (min-width:640px) {
     #timer { top:0; left:auto; width:30%; height:auto; gap:18px; padding-top:12px; border-top:none; border-left:1px solid var(--line); }
     body.timerLeft #timer { left:0; right:auto; border-left:none; border-right:1px solid var(--line); }
@@ -105,7 +105,7 @@
     #tItems .item > span:nth-child(2) { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
     #timer.over #tNote { flex-wrap:wrap; }
     #tNote input { flex:1 1 100%; }
-    .wideOnly { display:flex; }
+    .switch.wideOnly { display:flex; }
   }
 
   /* Menu panel (hidden until toggled) */
@@ -182,6 +182,10 @@
     <p class="dim" id="total"></p>
     <p class="dim">Tap an entry to fix its text or time, or to delete it.</p>
     <label class="switch">Show today's log under the box <input type="checkbox" id="showToday"></label>
+    <div class="switch" style="cursor:default">Main log order
+      <span class="row2" id="orderMain"><button type="button" data-order="new">Newest first</button><button type="button" data-order="old">Oldest first</button></span></div>
+    <div class="switch wideOnly" style="cursor:default">Side list order
+      <span class="row2" id="orderSide"><button type="button" data-order="new">Newest first</button><button type="button" data-order="old">Oldest first</button></span></div>
     <label class="switch">Show the timer <input type="checkbox" id="showTimer"></label>
     <div class="switch wideOnly" style="cursor:default">Timer side
       <span class="row2" id="timerSide"><button type="button" data-side="left">Left</button><button type="button" data-side="right">Right</button></span></div>
@@ -408,7 +412,7 @@ function renderTimer() {
   $('tStart').disabled = !!c; $('tEnd').disabled = !c;
   setText($('tInfo'), !t ? (done ? `Ended after ${dur(countMs(done))}` : '') : over ? `What have you done in the past ${pastSpan(t.m)}?` : `${Math.max(0, Math.floor(gone / MIN))} of ${t.m} min gone`);
   setText($('tSince'), c && sessionOf.get(last.id) === e ? `Since last log ${clock(now - last.ts)}` : '');
-  if (c) { const x = sessionItems(e); setHtml($('tItems'), sumHtml(x) + x.items.slice().reverse().map(itemHtml).join('')); }
+  if (c) { const x = sessionItems(e); setHtml($('tItems'), sumHtml(x) + ordered(x.items, 'orderSide').map(itemHtml).join('')); }
   const key = t ? e.id + ':' + t.s : null;
   if (key !== noteFor) { noteFor = key; $('tText').value = ''; }
   if (over && localStorage.getItem(RANG_KEY) !== key) { localStorage.setItem(RANG_KEY, key); if (-left < 2 * MIN) ring(e, t); }
@@ -510,9 +514,20 @@ function applyShowToday() {
   document.body.classList.toggle('hideToday', !on);
 }
 $('showToday').onchange = () => { localStorage.setItem(SHOW_KEY, $('showToday').checked ? 'on' : 'off'); applyShowToday(); renderToday(); };
+/* ---------- Order of the main log and of the side list (settings, per device) ---------- */
+const newestFirst = which => localStorage.getItem('timelog.' + which) !== 'old';
+const ordered = (list, which) => newestFirst(which) ? list.slice().reverse() : list;   // lists are built oldest first
+function applyOrder() {
+  for (const which of ['orderMain', 'orderSide'])
+    $(which).querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.order === 'new') === newestFirst(which)));
+}
+for (const which of ['orderMain', 'orderSide']) $(which).addEventListener('click', ev => {
+  const o = ev.target.dataset.order; if (!o) return;
+  localStorage.setItem('timelog.' + which, o); applyOrder(); editingId = null; renderHistory(); renderToday(); renderTimer();
+});
 function renderToday() {
   const start = startOfDay(Date.now());
-  setHtml($('todayList'), dayEntries(start, addDays(start, 1)).map(e => rowHtml(e)).join(''));
+  setHtml($('todayList'), ordered(dayEntries(start, addDays(start, 1)), 'orderMain').map(e => rowHtml(e)).join(''));
 }
 $('todayList').addEventListener('click', ev => {
   if (kindClick(ev)) return;
@@ -587,7 +602,7 @@ function rowHtml(e, history) {
   let html = `<li class="entry${live?' live':''}${ses?' session':''}" data-id="${esc(e.id)}"><span class="t">${hhmm(e.ts)}</span><span>${esc(e.text)}${ses ? '' : notesHtml(e)}</span><span class="d">${live?'now · ':''}${dur(ms)}${ses ? `<button type="button" class="tog" data-tog="${esc(e.id)}" aria-expanded="${open}" aria-label="What happened inside">${open ? '▾' : '▸'}</button>` : ''}</span></li>`;
   if (open) {
     const x = sessionItems(e);
-    html += `<li class="kids">${sumHtml(x)}${x.items.length ? x.items.map(it => history && it.id && it.id === editingId ? editHtml(entries.find(k => k.id === it.id), 'div') : itemHtml(it)).join('') : '<div class="sum">Nothing logged inside.</div>'}</li>`;
+    html += `<li class="kids">${sumHtml(x)}${x.items.length ? ordered(x.items, 'orderMain').map(it => history && it.id && it.id === editingId ? editHtml(entries.find(k => k.id === it.id), 'div') : itemHtml(it)).join('') : '<div class="sum">Nothing logged inside.</div>'}</li>`;
   }
   return html;
 }
@@ -607,7 +622,7 @@ function renderHistory() {
   const end = addDays(viewDay, 1);
   let tracked = 0;
   entries.forEach((e, i) => { if (e.ts >= viewDay && e.ts < end) tracked += Math.min(nextTs(i) ?? Date.now(), end) - e.ts; });
-  $('list').innerHTML = dayEntries(viewDay, end).map(e => rowHtml(e, true)).join('') || '<li class="dim" style="padding:12px 4px">Nothing logged.</li>';
+  $('list').innerHTML = ordered(dayEntries(viewDay, end), 'orderMain').map(e => rowHtml(e, true)).join('') || '<li class="dim" style="padding:12px 4px">Nothing logged.</li>';
   $('total').textContent = tracked ? 'Tracked: '+dur(tracked) : '';
 }
 $('list').addEventListener('click', ev => {
@@ -844,14 +859,14 @@ setSyncStatus(); scheduleSync(300);
 setInterval(() => { renderToday(); if (document.body.classList.contains('open') && !editingId) renderHistory(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderToday(); renderTimer(); } });
 setInterval(renderTimer, 1000);
-applyTimer(); renderTimer(); applyShowToday(); renderToday(); renderQuick(); renderCheckins(); takeCheckinParam();
+applyTimer(); applyOrder(); renderTimer(); applyShowToday(); renderToday(); renderQuick(); renderCheckins(); takeCheckinParam();
 setTimeout(refreshPush, 3000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', ev => {
   if (ev.data && ev.data.checkin) { localStorage.setItem(PENDING_KEY, JSON.stringify({ id: ev.data.checkin, at: Date.now() })); takeCheckinParam(); }
 });
 
 /* ---------- Self-update: load a newer published version once nothing would be interrupted ---------- */
-const APP_VERSION = 13;   // bump together with VERSION in sw.js
+const APP_VERSION = 14;   // bump together with VERSION in sw.js
 const TRIED_KEY = 'timelog.updateTried';
 let newVersion = 0, lastInput = Date.now();
 ['keydown', 'input', 'pointerdown', 'scroll'].forEach(t => window.addEventListener(t, () => { lastInput = Date.now(); }, { passive: true, capture: true }));
