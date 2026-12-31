@@ -62,6 +62,7 @@ await step('a log made on the laptop meanwhile stops the reminder', async () => 
   setClock(last().ts > t ? t : t + 1800000 + 5000); await until('pulled', () => sh(`cat /data/data/${P}/shared_prefs/core.xml`).includes('On the laptop'), 60000); await sleep(1500); ok(!/Still on/.test(note()), 'asked anyway');
 });
 await step('a question the server asked is reused, so the answer counts online', async () => {
+  await sleep(4000);   // Android removes the 'Logged' confirmation 2.5 s after a reply; questions really come an hour later
   db.push_subs = [{ endpoint: 'x' }]; db.checkins = [{ id: 'q1', entry_id: 'lap', kind: 'checkin', sent_at: new Date(last().ts + 3600000).toISOString(), answer: null, answered_at: null, superseded_at: null }];
   setClock(last().ts + 3600000 + 100000); await until('notification', () => note().includes('Still on On the laptop?'), 30000).catch(e => { console.log(sh('date'), sh(`grep -vE '"(cfg|known|quick)"' /data/data/${P}/shared_prefs/core.xml`), '\n', sh('logcat -d -s TimeLog | tail -20'), JSON.stringify(db.checkins), sh('dumpsys alarm | grep -A3 timelog | head -12')); throw e; }); sh('cmd statusbar expand-notifications'); await tap(/^yes$/i); await until('answer', () => db.answers.some(a => a.id === 'q1' && a.answer === 'yes')); sh('cmd statusbar collapse');
 });
