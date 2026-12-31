@@ -33,6 +33,7 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { run: [1, 2, 3] } }   # an emulator has bad moments; three runs tell those from real faults
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -63,7 +64,7 @@ jobs:
           script: node apps/test/android-e2e.mjs apps/android/app/build/outputs/apk/debug/app-debug.apk /tmp/r.apk
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: android, path: apps/test/out }
+        with: { name: 'android-${{ matrix.run }}', path: apps/test/out }
   results-windows:
     needs: windows
     if: always()
@@ -84,7 +85,7 @@ jobs:
     permissions: { contents: write }
     steps:
       - uses: actions/download-artifact@v5
-        with: { path: got/android, name: android }
+        with: { path: got/android, name: android-1 }
       - run: |
           cd got; for d in *; do tar czf $d.tgz $d; done
           gh release view apps-preview -R $GITHUB_REPOSITORY >/dev/null 2>&1 || gh release create apps-preview -R $GITHUB_REPOSITORY --prerelease --target $GITHUB_SHA -t 'Apps preview (test builds)' -n 'Automatic test builds of the Windows and Android apps.'

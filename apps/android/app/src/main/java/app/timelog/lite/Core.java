@@ -105,6 +105,8 @@ final class Core {
     /** Log now. Safe to call on the main thread: it only writes to the phone; sending follows in the background. */
     static void log(Context c, String text, String questionId) {
         long now = System.currentTimeMillis();
+        JSONObject last = state(c).newest;   // a double tap, or Android delivering one tap twice, is one log
+        if (last != null && text.equals(last.optString("text")) && Math.abs(now - last.optLong("ts")) < 3000) return;
         try {
             String id = Long.toString(now, 36) + Integer.toString(46656 + (int) (Math.random() * 1600000), 36);
             put(c, new JSONObject().put("id", id).put("ts", now).put("text", text).put("u", now).put("del", false)
@@ -250,7 +252,7 @@ final class Core {
     static JSONArray pull(Context c) {
         try {
             String cols = "entries?select=id,ts,text,u,del,timer,notes,counts,kind,synced_at&";
-            learn(c, new JSONArray(api(c, "GET", cols + "order=ts.desc&limit=10", null, null)));
+            learn(c, new JSONArray(api(c, "GET", cols + "ts=lte." + (System.currentTimeMillis() + Decide.MIN) + "&order=ts.desc&limit=10", null, null)));
             learn(c, new JSONArray(api(c, "GET", cols + "counts=not.is.null&order=ts.desc&limit=50", null, null)));
             JSONArray asked = new JSONArray(api(c, "GET", "checkins?select=id,entry_id,kind,sent_at,answer,answered_at,superseded_at&order=sent_at.desc&limit=20", null, null));
             boolean push = new JSONArray(api(c, "GET", "push_subs?select=endpoint&limit=1", null, null)).length() > 0;

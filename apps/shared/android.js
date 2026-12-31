@@ -2,6 +2,9 @@
 const nativeCfg = () => { try { return JSON.parse(Native.getCfg()); } catch { return null; } };
 function takeCfg() { const c = nativeCfg(); if (c && syncCfg) { if (c.access !== syncCfg.access) { Object.assign(syncCfg, c); saveCfg(); } } }
 
+// If Android killed the app right after signing in, the page may not have kept the sign-in. The native side has.
+if (!syncCfg && nativeCfg()) { syncCfg = nativeCfg(); saveCfg(); setSyncStatus(); scheduleSync(0); }
+
 /* ---------- Sign-in tokens: refreshed in one place only ---------- */
 const refreshes = new Map(); let refreshNo = 0;
 window.nativeRefreshed = (call, status, err) => { const r = refreshes.get(call); refreshes.delete(call); if (r) err ? r[1](httpErr(status || undefined, err)) : r[0](); };
@@ -18,7 +21,7 @@ writeOutbox = async () => {};   // that list was for the service worker, which t
 
 /* ---------- Rows between the page and the widget ---------- */
 function sendState() {
-  const rows = store.slice().sort((a, b) => b.ts - a.ts), pick = new Set([...rows.slice(0, 10), ...rows.filter(e => e.counts && e.counts.length).slice(0, 50)]);
+  const rows = store.filter(e => e.ts <= Date.now() + 60000).sort((a, b) => b.ts - a.ts), pick = new Set([...rows.slice(0, 10), ...rows.filter(e => e.counts && e.counts.length).slice(0, 50)]);
   Native.state(JSON.stringify([...pick].map(e => ({ id: e.id, ts: e.ts, text: e.text, u: e.u || e.ts, del: !!e.del, timer: e.timer || null, notes: e.notes || null, counts: e.counts || null, kind: e.kind || null }))));
 }
 const _refresh = refresh; refresh = () => { _refresh(); sendState(); };
