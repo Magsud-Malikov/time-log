@@ -307,6 +307,7 @@ final class Core {
         JSONArray asked = pull(c);
         LogWidget.updateAll(c);
         State s = state(c); long now = System.currentTimeMillis();
+        Log.i("TimeLog", "ask: online=" + (asked != null) + " questions=" + (asked == null ? 0 : asked.length()) + " latest=" + (s.newest == null ? null : s.newest.optString("id")));
         try {
             if (on(c) && s.newest != null) {
                 String seen = prefs(c).getString("seen", "");

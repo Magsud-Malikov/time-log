@@ -63,7 +63,7 @@ await step('a log made on the laptop meanwhile stops the reminder', async () => 
 });
 await step('a question the server asked is reused, so the answer counts online', async () => {
   db.push_subs = [{ endpoint: 'x' }]; db.checkins = [{ id: 'q1', entry_id: 'lap', kind: 'checkin', sent_at: new Date(last().ts + 3600000).toISOString(), answer: null, answered_at: null, superseded_at: null }];
-  setClock(last().ts + 3600000 + 100000); await until('notification', () => note().includes('Still on On the laptop?'), 60000); sh('cmd statusbar expand-notifications'); await tap(/^yes$/i); await until('answer', () => db.answers.some(a => a.id === 'q1' && a.answer === 'yes')); sh('cmd statusbar collapse');
+  setClock(last().ts + 3600000 + 100000); await until('notification', () => note().includes('Still on On the laptop?'), 30000).catch(e => { console.log(sh('date'), sh(`grep -vE '"(cfg|known|quick)"' /data/data/${P}/shared_prefs/core.xml`), '\n', sh('logcat -d -s TimeLog | tail -20'), JSON.stringify(db.checkins), sh('dumpsys alarm | grep -A3 timelog | head -12')); throw e; }); sh('cmd statusbar expand-notifications'); await tap(/^yes$/i); await until('answer', () => db.answers.some(a => a.id === 'q1' && a.answer === 'yes')); sh('cmd statusbar collapse');
 });
 await step('a finished timer asks what got done; the answer lands on the task', async () => {
   await openPage(); await page(`(async () => { await syncNow(); logEntry('Scope'); startTimer(1); })()`); await online('Scope'); await until('timer', () => last()?.timer); home(); sh(`am kill ${P}`); setClock(last().timer.s + 62000);
