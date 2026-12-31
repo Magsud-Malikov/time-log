@@ -1,0 +1,8 @@
+apps/windows/dist/
+apps/windows/src-tauri/target/
+apps/windows/src-tauri/gen/
+apps/android/app/build/
+apps/android/build/
+apps/android/.gradle/
+apps/android/app/src/main/assets/
+apps/test/out/

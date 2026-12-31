@@ -1,0 +1,23 @@
+plugins { id 'com.android.application' }
+
+// The web app is copied in from the repository root on every build.
+def web = tasks.register('web', Exec) {
+    commandLine 'node', "$rootDir/../shared/build-web.mjs", 'android', "$projectDir/src/main/assets"
+}
+tasks.named('preBuild') { dependsOn web }
+
+android {
+    namespace 'app.timelog.lite'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'app.timelog.lite'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '0.1.0'
+    }
+    buildTypes { debug { applicationIdSuffix '.test' } }   // the test build installs beside the real one
+    buildFeatures { buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { checkReleaseBuilds false }
+}
