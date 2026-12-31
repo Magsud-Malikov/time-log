@@ -163,6 +163,10 @@ final class Core {
         d.endedAt = s.endedAt;
         d.askedAt = Math.max(p.getLong("askedAt", 0), p.getLong("serverAskedAt", 0));
         d.yesAt = Math.max(p.getLong("yesAt", 0), p.getLong("serverYesAt", 0));
+        // A time in the future comes from a clock that was wrong for a while: it must not silence the reminders.
+        long soon = System.currentTimeMillis() + Decide.MIN;
+        if (d.askedAt > soon) d.askedAt = 0;
+        if (d.yesAt > soon) d.yesAt = 0;
         d.askedLong = s.main != null && s.main.optString("id").equals(p.getString("askedLongId", "")) ? p.getLong("askedLong", 0) : 0;
         return d;
     }
@@ -312,7 +316,8 @@ final class Core {
                     if (q.isNull("answer") && q.isNull("superseded_at") && !seen.contains(q.getString("id")) && now - q.optLong("sent") < 10 * Decide.MIN && !outdated(q, s)) server = q;
                 }
                 if (server != null && !(server.optString("kind").equals("timer") && timerEnd(s.main) == 0)) {
-                    prefs(c).edit().putString("seen", (server.getString("id") + "," + seen).substring(0, Math.min(400, seen.length() + 37))).commit();
+                    String all = server.getString("id") + "," + seen;
+                    prefs(c).edit().putString("seen", all.substring(0, Math.min(400, all.length()))).commit();
                     // Its timer question arrives after ours: same question, already asked here.
                     boolean same = server.optString("entry_id").equals(prefs(c).getString("lastEntry", "")) && server.optString("kind").equals(prefs(c).getString("lastKind", ""))
                             && Math.abs(server.optLong("sent") - prefs(c).getLong("askedAt", 0)) < 3 * Decide.MIN;

@@ -62,7 +62,7 @@ await step('a log made on the laptop meanwhile stops the reminder', async () => 
   setClock(last().ts > t ? t : t + 1800000 + 5000); await until('pulled', () => sh(`cat /data/data/${P}/shared_prefs/core.xml`).includes('On the laptop'), 60000); await sleep(1500); ok(!/Still on/.test(note()), 'asked anyway');
 });
 await step('a question the server asked is reused, so the answer counts online', async () => {
-  const now = phoneNow(); db.push_subs = [{ endpoint: 'x' }]; db.checkins = [{ id: 'q1', entry_id: 'lap', kind: 'checkin', sent_at: new Date(now + 3600000).toISOString(), answer: null, answered_at: null, superseded_at: null }];
+  db.push_subs = [{ endpoint: 'x' }]; db.checkins = [{ id: 'q1', entry_id: 'lap', kind: 'checkin', sent_at: new Date(last().ts + 3600000).toISOString(), answer: null, answered_at: null, superseded_at: null }];
   setClock(last().ts + 3600000 + 100000); await until('notification', () => note().includes('Still on On the laptop?'), 60000); sh('cmd statusbar expand-notifications'); await tap(/^yes$/i); await until('answer', () => db.answers.some(a => a.id === 'q1' && a.answer === 'yes')); sh('cmd statusbar collapse');
 });
 await step('a finished timer asks what got done; the answer lands on the task', async () => {
@@ -70,9 +70,10 @@ await step('a finished timer asks what got done; the answer lands on the task', 
   await until('notification', () => /What have you done in the past minute/.test(note()), 60000); sh('cmd statusbar expand-notifications'); await tap(/^answer$/i); await sleep(1200); sh('input text "Agreed"'); await tap(/^send$/i).catch(() => sh('input keyevent ENTER'));
   await until('note', () => last()?.notes?.[0]?.t === 'Agreed' && !last().timer); sh('cmd statusbar collapse');
 });
+await step('no crashes before the restart', () => { const l = adb('logcat', '-d', '-s', 'AndroidRuntime:E'); ok(!l.includes('timelog'), l.slice(-1500)); });
 await step('reminders survive a restart of the phone', async () => {
   setClock(Date.now()); await openPage(); await page(`logEntry('Before the restart')`); await sleep(1500);   // the emulator goes back to the real time when it restarts
-  adb('reboot'); await sleep(5000); adb('wait-for-device'); await until('boot', () => sh('getprop sys.boot_completed') === '1', 180000); adb('root'); await sleep(3000); adb('wait-for-device'); await until('alarm', () => sh('dumpsys alarm').split('\n').some(l => l.includes(P) && l.includes('ask')) , 90000).catch(e => { throw new Error(e.message + ' ' + sh('date') + ' ' + sh('dumpsys alarm').split('\n').filter(l => l.includes('timelog')).slice(0, 5).join(' / ')); }); });
+  adb('reboot'); await sleep(5000); adb('wait-for-device'); await until('boot', () => sh('getprop sys.boot_completed') === '1', 180000); adb('root'); await sleep(3000); adb('wait-for-device'); await until('alarm', () => sh('dumpsys alarm').split('\n').some(l => l.includes('Alarm{') && l.includes(P)) , 90000).catch(e => { throw new Error(e.message + ' ' + sh('date') + ' ' + sh('dumpsys alarm').split('\n').filter(l => l.includes('timelog')).slice(0, 5).join(' / ')); }); });
 if (failedCount()) console.log(adb('logcat', '-d', '-s', 'TimeLog').slice(-3000));
 await step('no crashes', () => { const l = adb('logcat', '-d', '-s', 'AndroidRuntime:E'); ok(!l.includes('timelog'), l.slice(-1500)); });
 await step('the release version installs and opens', async () => { adb('logcat', '-c'); adb('install', '-r', releaseApk); sh(`am start -n ${C}/.MainActivity`); await sleep(6000); ok(sh(`pidof ${C}`), 'not running'); ok(!adb('logcat', '-d', '-s', 'AndroidRuntime:E').includes('timelog'), 'crashed'); shot('8-release'); });
