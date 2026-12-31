@@ -24,7 +24,8 @@ jobs:
         working-directory: apps/windows/src-tauri
       - run: mkdir -p apps/test/out && cp apps/windows/src-tauri/target/release/bundle/nsis/*.exe apps/test/out/TimeLog-Windows-setup.exe
       - name: Can the apps reach the real server? (asks for permission only, sends nothing)
-        run: curl -s -o /dev/null -D - -X OPTIONS https://bvdzmqsfqmoatmgdhwfy.supabase.co/rest/v1/entries -H 'Origin: http://tauri.localhost' -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: authorization,apikey,content-type,prefer' | grep -i 'HTTP/\|access-control-allow'
+        run: |
+          curl -s -o /dev/null -D - -X OPTIONS https://bvdzmqsfqmoatmgdhwfy.supabase.co/rest/v1/entries -H 'Origin: http://tauri.localhost' -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: authorization,apikey,content-type,prefer' | grep -i 'HTTP/\|access-control-allow'
       - run: node apps/test/windows-e2e.mjs "$(cygpath -w "$PWD/apps/test/out/TimeLog-Windows-setup.exe")"
         timeout-minutes: 10
       - uses: actions/upload-artifact@v4
