@@ -48,5 +48,6 @@ nativeCheckins(Native.checkinsOn());
 const _renderQuick = renderQuick; renderQuick = () => { _renderQuick(); Native.quick(JSON.stringify(quickList())); };
 download = async (name, type, content) => Native.saveFile(name, type, content);
 addSetting('<h3>Android app</h3><button id="addWidget">Add the widget to the home screen</button>');
-$('addWidget').onclick = () => { if (!Native.addWidget()) $('addWidget').textContent = 'Hold an empty spot on the home screen, then Widgets'; };
+$('addWidget').onclick = () => Native.addWidget();
+window.noAddWidget = () => { $('addWidget').textContent = 'Hold an empty spot on the home screen, then Widgets'; };
 takeCfg(); renderQuick(); sendState(); nativeDrain();

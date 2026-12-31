@@ -123,9 +123,11 @@ public class MainActivity extends Activity {
             });
         }
         @JavascriptInterface public void test() { Core.BG.execute(() -> { Core.State s = Core.state(c); if (s.newest != null) Core.notify(c, "checkin", s, s.newest, null); }); }
-        @JavascriptInterface public boolean addWidget() {
-            AppWidgetManager m = getSystemService(AppWidgetManager.class);
-            return m.isRequestPinAppWidgetSupported() && m.requestPinAppWidget(new ComponentName(c, LogWidget.class), null, null);
+        @JavascriptInterface public void addWidget() {   // in the background: a slow home screen must not freeze the page
+            new Thread(() -> {
+                AppWidgetManager m = getSystemService(AppWidgetManager.class);
+                if (!m.isRequestPinAppWidgetSupported() || !m.requestPinAppWidget(new ComponentName(c, LogWidget.class), null, null)) js("noAddWidget()");
+            }).start();
         }
         @JavascriptInterface public void saveFile(String name, String type, String text) {
             saving = text;
