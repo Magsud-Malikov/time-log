@@ -10,6 +10,7 @@ public class W {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   public static string Front() { var s = new StringBuilder(200); GetWindowText(GetForegroundWindow(), s, 200); return s.ToString(); }
 }
 "@
@@ -18,6 +19,7 @@ function Box { $h = [W]::FindWindow([NullString]::Value, "Log"); $h -ne [IntPtr]
 switch ($do) {
   "front" { [W]::Front() }
   "visible" { Box }
+  "close" { [void][W]::PostMessage([W]::FindWindow([NullString]::Value, $arg), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
   "activate" { [void](New-Object -ComObject WScript.Shell).AppActivate($arg) }
   "hotkey" {
     $sw = [Diagnostics.Stopwatch]::StartNew()

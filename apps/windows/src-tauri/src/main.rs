@@ -9,8 +9,10 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_MENU};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
+    GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
 };
 
 // The defaults Tauri normally passes, plus: keep timers running while the window is hidden.
@@ -27,7 +29,7 @@ const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+L";
 #[derive(Serialize, Deserialize, Clone)]
 struct Settings { shortcut: String }
 
-struct Quick { asking: bool, height: f64 }
+struct Quick { asking: bool, height: f64, before: isize }   // before: the window to go back to
 struct App { quick: Mutex<Quick>, settings: Mutex<Settings>, shortcut_ok: Mutex<bool> }
 
 fn settings_file(app: &AppHandle) -> std::path::PathBuf { app.path().app_config_dir().unwrap().join("settings.json") }
@@ -57,6 +59,28 @@ fn place_quick(app: &AppHandle) {
     for _ in 0..2 { unsafe { SetWindowPos(hwnd(&w), HWND_TOPMOST, x, y, pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW) }; }
 }
 
+// Windows can refuse to hand the keyboard to a program that is not in front, so ask in three ways.
+fn take_keyboard(app: &AppHandle, w: &WebviewWindow) {
+    let me = hwnd(w);
+    unsafe {
+        let front = GetForegroundWindow();
+        if front != me { app.state::<App>().quick.lock().unwrap().before = front as isize; }
+        SetForegroundWindow(me);
+        if GetForegroundWindow() != me {
+            let (theirs, mine) = (GetWindowThreadProcessId(front, std::ptr::null_mut()), GetCurrentThreadId());
+            AttachThreadInput(mine, theirs, 1);
+            SetForegroundWindow(me);
+            AttachThreadInput(mine, theirs, 0);
+        }
+        if GetForegroundWindow() != me {
+            keybd_event(VK_MENU as u8, 0, 0, 0);
+            SetForegroundWindow(me);
+            keybd_event(VK_MENU as u8, 0, KEYEVENTF_KEYUP, 0);
+        }
+    }
+    let _ = w.as_ref().set_focus();
+}
+
 fn open_quick(app: &AppHandle) {
     let state: State<App> = app.state();
     let asking = state.quick.lock().unwrap().asking;
@@ -67,8 +91,7 @@ fn open_quick(app: &AppHandle) {
         let _ = app.emit_to("quick", "quick-open", serde_json::Value::Null);
         place_quick(app);
     }
-    unsafe { SetForegroundWindow(hwnd(&w)) };
-    let _ = w.as_ref().set_focus();
+    take_keyboard(app, &w);
 }
 
 fn toggle_quick(app: &AppHandle) {
@@ -86,8 +109,13 @@ fn bind(app: &AppHandle, shortcut: &str) -> bool {
 
 #[tauri::command]
 fn quick_hide(app: AppHandle) {
-    app.state::<App>().quick.lock().unwrap().asking = false;
-    if let Some(w) = quick(&app) { unsafe { ShowWindow(hwnd(&w), SW_HIDE) }; }
+    let before = { let state = app.state::<App>(); let mut q = state.quick.lock().unwrap(); q.asking = false; std::mem::take(&mut q.before) };
+    let Some(w) = quick(&app) else { return };
+    unsafe {
+        let had_keyboard = GetForegroundWindow() == hwnd(&w);
+        if had_keyboard && before != 0 { SetForegroundWindow(before as _); }   // back to what he was doing
+        ShowWindow(hwnd(&w), SW_HIDE);
+    }
 }
 #[tauri::command]
 fn quick_ask(app: AppHandle, question: serde_json::Value) -> bool {
@@ -143,7 +171,7 @@ fn main() {
                 save_settings(&h, &settings);
                 let _ = h.autolaunch().enable();   // can be turned off in the menu
             }
-            app.manage(App { quick: Mutex::new(Quick { asking: false, height: 120.0 }), settings: Mutex::new(settings), shortcut_ok: Mutex::new(ok) });
+            app.manage(App { quick: Mutex::new(Quick { asking: false, height: 120.0, before: 0 }), settings: Mutex::new(settings), shortcut_ok: Mutex::new(ok) });
 
             let hidden = std::env::args().any(|a| a == "--hidden");
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
