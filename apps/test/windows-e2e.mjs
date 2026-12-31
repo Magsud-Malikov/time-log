@@ -11,14 +11,15 @@ const shot = n => ps('shot', join(shots, `windows-${n}.png`));
 const { db } = await start();
 const setup = process.argv[2], dir = join(process.env.LOCALAPPDATA, 'Time Log App');
 let exe, page, box;
-const launch = () => spawn(exe, [], { detached: true, stdio: 'ignore', env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9222' } }).unref();
+const launch = () => spawn(exe, [], { detached: true, stdio: 'ignore', env: { ...process.env, TIMELOG_TEST_PORT: '9222' } }).unref();
 const last = () => db.entries.slice().sort((a, b) => b.ts - a.ts)[0];
 
 await step('installs without admin rights', () => { run(setup, ['/S'], { timeout: 120000 }); exe = join(dir, readdirSync(dir).find(f => /\.exe$/.test(f) && !/uninstall/i.test(f))); ok(existsSync(exe), 'no exe'); return (statSync(setup).size / 1e6).toFixed(1) + ' MB installer'; });
 await step('starts and signs in', async () => { launch(); page = await attach(9222, 'index.html'); box = await attach(9222, 'quick.html'); await until('ready', () => page('typeof tick === "function"')); await page(signIn); });
+if (!page || !box) { shot('0-failed'); console.log(run('tasklist', [])); finish(); }
 await step('main window screenshot', async () => { await page(`logEntry('Planning the week'); syncNow()`); await sleep(1500); shot('1-main'); });
 await step('shortcut opens the box over another program', async () => {
-  spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await until('notepad', () => /Notepad/.test(ps('front')));
+  spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(2500); await until('notepad', () => { const f = ps('front'); if (!/Notepad/.test(f)) { ps('activate', 'Notepad'); throw new Error('front: ' + f); } return true; });
   const r = ps('hotkey'); await sleep(400); shot('2-box'); ok(/^ms=/.test(r), r); return r;
 });
 await step('typing and Enter logs, the box goes away, the other program is back in front', async () => {

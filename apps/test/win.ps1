@@ -18,6 +18,7 @@ function Box { $h = [W]::FindWindow([NullString]::Value, "Log"); $h -ne [IntPtr]
 switch ($do) {
   "front" { [W]::Front() }
   "visible" { Box }
+  "activate" { [void](New-Object -ComObject WScript.Shell).AppActivate($arg) }
   "hotkey" {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     foreach ($k in 0x11, 0x12, 0x4C) { [W]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }

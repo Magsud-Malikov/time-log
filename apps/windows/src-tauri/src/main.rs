@@ -14,7 +14,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 // The defaults Tauri normally passes, plus: keep timers running while the window is hidden.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-timer-throttling --disable-renderer-backgrounding";
+const BASE_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-timer-throttling --disable-renderer-backgrounding";
+// The automatic tests look inside the windows through a debugging port; it is closed unless they ask for it.
+fn browser_args() -> String {
+    match std::env::var("TIMELOG_TEST_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
+        Some(p) => format!("{BASE_ARGS} --remote-debugging-port={p} --remote-allow-origins=*"),
+        None => BASE_ARGS.into(),
+    }
+}
 const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+L";
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -141,10 +148,10 @@ fn main() {
             let hidden = std::env::args().any(|a| a == "--hidden");
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Time Log").inner_size(1100.0, 720.0).min_inner_size(360.0, 480.0).visible(!hidden)
-                .additional_browser_args(BROWSER_ARGS).build()?;
+                .additional_browser_args(&browser_args()).build()?;
             WebviewWindowBuilder::new(app, "quick", WebviewUrl::App("quick.html".into()))
                 .title("Log").inner_size(620.0, 120.0).visible(false).focused(false).decorations(false).shadow(true)
-                .resizable(false).skip_taskbar(true).always_on_top(true).additional_browser_args(BROWSER_ARGS).build()?;
+                .resizable(false).skip_taskbar(true).always_on_top(true).additional_browser_args(&browser_args()).build()?;
 
             let menu = Menu::with_items(app, &[
                 &MenuItem::with_id(app, "open", "Open Time Log", true, None::<&str>)?,
