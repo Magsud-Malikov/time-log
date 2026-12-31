@@ -42,7 +42,8 @@ await step('typing something else into a question logs it and answers it', async
   ps('hotkey'); ps('keys', 'Client call{ENTER}'); await until('entry', () => last()?.text === 'Client call'); await until('answer', () => db.answers.some(a => a.id === 'q2' && a.answer === 'new'));
 });
 await step('a finished timer asks what got done and saves it', async () => {
-  await page(`startTimer(1); changeTimer(e => { e.timer.s -= 61000; }); tick()`); await until('box', () => ps('visible') === 'True').catch(async e => { throw new Error(e.message + ' front=' + ps('front') + ' ' + await page(`(async () => JSON.stringify({ ask, question, ticking, now: Date.now(), focused: await me.isFocused(), vis: await me.isVisible(), main: nowState().main }))()`)); }); await sleep(400); shot('4-timer');
+  db.checkins = [];   // the back-dated timer below must end after the last question
+  await page(`ask.at = 0; startTimer(1); changeTimer(e => { e.timer.s -= 61000; }); tick()`); await until('box', () => ps('visible') === 'True').catch(async e => { throw new Error(e.message + ' front=' + ps('front') + ' ' + await page(`(async () => JSON.stringify({ ask, question, ticking, now: Date.now(), focused: await me.isFocused(), vis: await me.isVisible(), main: nowState().main }))()`)); }); await sleep(400); shot('4-timer');
   ps('hotkey'); ps('keys', 'Agreed the scope{ENTER}'); await until('note', () => last()?.notes?.[0]?.t === 'Agreed the scope'); await page(`$('tEnd').onclick()`);
 });
 await step('logs without a connection and sends it afterwards', async () => {
