@@ -35,11 +35,13 @@ export async function vapidAuth(endpoint: string, pub: string, priv: string, sub
 }
 
 export type Sub = { endpoint: string; p256dh: string; auth: string };
-export async function sendPush(sub: Sub, data: unknown, vapid: { pub: string; priv: string; subject: string }, ttl = 1500) {
+export async function sendPush(sub: Sub, data: unknown, vapid: { pub: string; priv: string; subject: string }, ttl = 300) {
   const body = await encrypt(sub.p256dh, sub.auth, enc.encode(JSON.stringify(data)));
+  // Topic: a newer message replaces one still waiting for a device that is off or offline (the 3-hour question waits on its own).
   return fetch(sub.endpoint, {
     method: 'POST',
-    headers: { Authorization: await vapidAuth(sub.endpoint, vapid.pub, vapid.priv, vapid.subject), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: String(ttl), Urgency: 'high' },
+    headers: { Authorization: await vapidAuth(sub.endpoint, vapid.pub, vapid.priv, vapid.subject), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: String(ttl), Urgency: 'high',
+      Topic: (data as { type?: string }).type === 'long' ? 'count' : 'timelog' },
     body,
   });
 }

@@ -28,9 +28,15 @@ create table if not exists public.checkins (
   answer       text check (answer in ('yes', 'new')),
   answered_at  timestamptz,
   new_entry_id text,
-  superseded_at timestamptz   -- a newer entry was logged before this was answered
+  superseded_at timestamptz,  -- a newer entry was logged before this was answered
+  kind         text,          -- checkin (hourly), long (a count at 3 hours or on the next day) or timer (a timer ended)
+  got_phone    timestamptz,   -- when the question reached each device
+  got_laptop   timestamptz
 );
 alter table public.checkins add column if not exists superseded_at timestamptz;
+alter table public.checkins add column if not exists kind text;
+alter table public.checkins add column if not exists got_phone timestamptz;
+alter table public.checkins add column if not exists got_laptop timestamptz;
 alter table public.checkins enable row level security;
 drop policy if exists "own rows read" on public.checkins;
 create policy "own rows read" on public.checkins for select to authenticated using (user_id = (select auth.uid()));
@@ -42,7 +48,7 @@ create table if not exists public.app_secrets (name text primary key, value text
 alter table public.app_secrets enable row level security;
 revoke all on public.app_secrets from anon, authenticated;
 
--- Every minute; the function decides (work hours in London, 30 min since the latest entry or last check-in).
+-- Every minute; the function decides (work hours in London, an hour since the latest entry or last question).
 select cron.unschedule('timelog-checkin') where exists (select 1 from cron.job where jobname = 'timelog-checkin');
 select cron.schedule('timelog-checkin', '* * * * *', $$
   select net.http_post(
