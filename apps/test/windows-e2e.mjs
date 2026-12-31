@@ -15,7 +15,7 @@ const launch = () => spawn(exe, [], { detached: true, stdio: 'ignore', env: { ..
 const last = () => db.entries.slice().sort((a, b) => b.ts - a.ts)[0];
 
 await step('installs without admin rights', () => { run(setup, ['/S'], { timeout: 120000 }); exe = join(dir, readdirSync(dir).find(f => /\.exe$/.test(f) && !/uninstall/i.test(f))); ok(existsSync(exe), 'no exe'); return (statSync(setup).size / 1e6).toFixed(1) + ' MB installer'; });
-await step('starts and signs in', async () => { launch(); page = await attach(9222, 'index.html'); box = await attach(9222, 'quick.html'); await until('ready', () => page('typeof tick === "function"')); await page(signIn); });
+await step('starts and signs in', async () => { launch(); page = await attach(9222, /localhost\/(index\.html)?$/); box = await attach(9222, 'quick.html'); await until('ready', () => page('typeof tick === "function"')); await page(signIn); });
 if (!page || !box) { shot('0-failed'); console.log(run('tasklist', [])); finish(); }
 await step('main window screenshot', async () => { await page(`logEntry('Planning the week'); syncNow()`); await sleep(1500); shot('1-main'); });
 await step('shortcut opens the box over another program', async () => {
@@ -62,7 +62,7 @@ await step('closing the window keeps it by the clock; opening it again brings it
   ok(/^ms=/.test(ps('hotkey')), 'box gone'); ps('keys', '{ESC}'); launch(); await until('front', () => ps('front') === 'Time Log');
 });
 await step('keeps the log after a restart', async () => {
-  run('taskkill', ['/F', '/IM', exe.split('\\').pop()]); await sleep(2500); launch(); await sleep(2000); page = await attach(9222, 'index.html');
+  run('taskkill', ['/F', '/IM', exe.split('\\').pop()]); await sleep(2500); launch(); await sleep(2000); page = await attach(9222, /localhost\/(index\.html)?$/);
   await until('entries', () => page(`entries.some(e => e.text === 'Offline log') && !!syncCfg`));
 });
 await step('memory', async () => { await sleep(3000); return run('powershell', ['-NoProfile', '-Command', `$ids=@((Get-Process '${exe.split('\\').pop().replace('.exe', '')}').Id); $all=Get-CimInstance Win32_Process; do { $n=$ids.Count; $ids=@($ids + ($all | ? { $ids -contains $_.ParentProcessId }).ProcessId | select -Unique) } while ($ids.Count -gt $n); [math]::Round((Get-Process -Id $ids -ea 0 | measure PrivateMemorySize64 -Sum).Sum/1MB)`]).trim() + ' MB in total'; });

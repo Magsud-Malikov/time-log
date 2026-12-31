@@ -16,7 +16,7 @@ export const ok = (v, m) => { if (!v) throw new Error(m); };
 export const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 5e7, ...opts });
 // Evaluate code in a web view over its debugging port.
 export async function attach(port, match) {
-  const t = await until('page ' + match, async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(p => p.url.includes(match) && p.webSocketDebuggerUrl), 40000);
+  const t = await until('page ' + match, async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(p => (match instanceof RegExp ? match.test(p.url) : p.url.includes(match)) && p.webSocketDebuggerUrl), 40000);
   const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('ws')); });
   let n = 0; const wait = new Map(); ws.onmessage = m => { const d = JSON.parse(m.data); if (wait.has(d.id)) { wait.get(d.id)(d); wait.delete(d.id); } };
   return code => new Promise((res, rej) => {

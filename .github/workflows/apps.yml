@@ -7,7 +7,6 @@ on:
     paths: ['apps/**', '.github/workflows/apps.yml', 'index.html', 'supabase/functions/checkin/decide.ts']
 permissions:
   contents: read
-concurrency: { group: 'apps-${{ github.ref }}', cancel-in-progress: true }
 jobs:
   windows:
     runs-on: windows-latest
@@ -18,7 +17,7 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version: 24 }
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: apps/windows/src-tauri }
+        with: { workspaces: apps/windows/src-tauri, cache-on-failure: true }
       - run: node apps/shared/build-web.mjs windows apps/windows/dist
       - run: npx --yes @tauri-apps/cli@2.13.1 build
         working-directory: apps/windows/src-tauri
