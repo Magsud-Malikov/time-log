@@ -6,6 +6,7 @@ export async function until(what, fn, ms = 15000) {
   throw new Error('Timed out: ' + what + ' (last: ' + JSON.stringify(last) + ')');
 }
 let failed = 0;
+export const failedCount = () => failed;
 export async function step(name, fn) {
   try { const r = await fn(); console.log('PASS ' + name + (r === undefined ? '' : ' [' + r + ']')); }
   catch (e) { failed++; console.log('FAIL ' + name + ': ' + (e.stack || e).toString().split('\n').slice(0, 3).join(' | ')); }

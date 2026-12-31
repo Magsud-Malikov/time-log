@@ -4,13 +4,15 @@ import { execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { start } from './mock-server.mjs';
-import { attach, finish, ok, run, signIn, sleep, step, until } from './util.mjs';
+import { attach, finish, ok, run, signIn, sleep, step, until, failedCount } from './util.mjs';
 const shots = join(dirname(fileURLToPath(import.meta.url)), 'out'); mkdirSync(shots, { recursive: true });
 const [, , debugApk, releaseApk] = process.argv, P = 'app.timelog.lite.test', C = 'app.timelog.lite';
 const adb = (...a) => run('adb', a), sh = c => adb('shell', c).trim();
 const shot = n => writeFileSync(join(shots, `android-${n}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 5e7 }));
 const nodes = () => { sh('uiautomator dump /sdcard/u.xml'); return [...sh('cat /sdcard/u.xml').matchAll(/<node [^>]*>/g)].map(m => { const g = k => (new RegExp(` ${k}="([^"]*)"`).exec(m[0]) || [])[1] || '', [a, b, c, d] = g('bounds').match(/\d+/g).map(Number); return { text: g('text'), desc: g('content-desc'), pkg: g('package'), cls: g('class'), x: (a + c) >> 1, y: (b + d) >> 1 }; }); };
-const find = (t, ms) => until(`"${t}" on screen`, () => nodes().find(n => t instanceof RegExp ? t.test(n.text) || t.test(n.desc) : n.text === t || n.desc === t), ms);
+// The emulator's own launcher is slow to start and Android offers to close it: wait instead.
+const screen = () => { const l = nodes(), w = l.some(n => /isn't responding/.test(n.text)) && l.find(n => n.text === 'Wait'); if (w) { sh(`input tap ${w.x} ${w.y}`); return []; } return l; };
+const find = (t, ms = 25000) => until(`"${t}" on screen`, () => screen().find(n => t instanceof RegExp ? t.test(n.text) || t.test(n.desc) : n.text === t || n.desc === t), ms);
 const tap = async (t, ms) => { const n = await find(t, ms); sh(`input tap ${n.x} ${n.y}`); };
 const { db } = await start();
 const last = () => db.entries.slice().sort((a, b) => b.ts - a.ts)[0], online = t => until(`"${t}" online`, () => last()?.text === t, 20000);
@@ -24,6 +26,7 @@ adb('root'); await sleep(3000); adb('wait-for-device'); adb('reverse', 'tcp:9999
 sh('settings put global auto_time 0; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; setprop persist.sys.timezone Europe/London');
 const T0 = Date.UTC(2027, 0, 4, 10, 0, 0); setClock(T0);   // a working Monday, 10:00 London
 
+home(); await sleep(8000); await until('home screen ready', () => screen().some(n => /launcher/.test(n.pkg)), 90000).catch(e => console.log(e.message)); await sleep(3000);
 await step('installs and opens', async () => { adb('install', '-r', debugApk); await openPage(); await page(signIn); await page(`logEntry('Planning the week')`); await online('Planning the week'); await sleep(800); shot('1-main'); });
 await step('adds the widget from the menu', async () => {
   await page(`$('menuBtn').click(); $('addWidget').scrollIntoView({ block: 'center' })`); await sleep(400); shot('2-settings'); await page(`$('addWidget').click()`);
@@ -33,7 +36,7 @@ await step('widget button logs at once', async () => { await tap('Break'); await
 await step('widget button logs with the app fully closed', async () => { sh(`am kill ${P}`); sh(`pidof ${P} | xargs -r kill -9`); await sleep(1500); await tap('Call'); await online('Call'); });
 await step('widget box: type and log', async () => { await tap('What are you doing now?'); await find('Log'); await sleep(1200); shot('4-box'); sh('input text "Writing%sthe%slist"'); sh('input keyevent ENTER'); await online('Writing the list'); await find('What are you doing now?'); shot('5-widget-after'); });
 await step('the page has everything the widget logged, once', async () => { await openPage(); await until('merged', () => page(`['Break','Call','Writing the list'].every(t => entries.filter(e => e.text === t).length === 1) && JSON.parse(Native.inbox()).length === 0`)); });
-await step('logs without a connection and sends it afterwards', async () => { db.down = true; home(); await tap('Food'); await sleep(2500); ok(last().text !== 'Food', 'sent while down'); db.down = false; await until('online', () => { try { sh(`cmd jobscheduler run -f ${P} 1`); } catch {} return last()?.text === 'Food'; }, 30000); });
+await step('logs without a connection and sends it afterwards', async () => { home(); await find('Food'); db.down = true; try { await tap('Food'); await sleep(2500); } finally { setTimeout(() => { db.down = false; }, 500); } ok(last().text !== 'Food', 'sent while down'); await sleep(600); await until('online', () => { try { sh(`cmd jobscheduler run -f ${P} 1`); } catch {} return last()?.text === 'Food'; }, 30000); });
 await step('widget and page refresh the sign-in without clashing', async () => {
   await openPage(); await page(`(() => { const c = JSON.parse(Native.getCfg()); c.exp = 0; Native.setCfg(JSON.stringify(c)); syncCfg.exp = 0; syncNow(); })()`); home(); await tap('Talk'); await online('Talk'); await openPage(); await page('syncNow()'); await until('synced', () => page(`/^Synced/.test($('syncStatus').textContent)`));
   ok(db.badRefresh === 0, 'a refresh token was used twice');
@@ -67,7 +70,8 @@ await step('a finished timer asks what got done; the answer lands on the task', 
   await until('notification', () => /What have you done in the past minute/.test(note()), 60000); sh('cmd statusbar expand-notifications'); await tap(/^answer$/i); await sleep(1200); sh('input text "Agreed"'); await tap(/^send$/i).catch(() => sh('input keyevent ENTER'));
   await until('note', () => last()?.notes?.[0]?.t === 'Agreed' && !last().timer); sh('cmd statusbar collapse');
 });
-await step('reminders survive a restart of the phone', async () => { adb('reboot'); await sleep(5000); adb('wait-for-device'); await until('boot', () => sh('getprop sys.boot_completed') === '1', 180000); adb('root'); await sleep(3000); adb('wait-for-device'); await until('alarm', () => sh('dumpsys alarm').includes(`${P}/${C}.Events`) , 90000); });
+await step('reminders survive a restart of the phone', async () => { adb('reboot'); await sleep(5000); adb('wait-for-device'); await until('boot', () => sh('getprop sys.boot_completed') === '1', 180000); adb('root'); await sleep(3000); adb('wait-for-device'); await until('alarm', () => sh('dumpsys alarm').split('\n').some(l => l.includes(P) && l.includes('ask')) , 90000); });
+if (failedCount()) console.log(adb('logcat', '-d', '-s', 'TimeLog').slice(-3000));
 await step('no crashes', () => { const l = adb('logcat', '-d', '-s', 'AndroidRuntime:E'); ok(!l.includes('timelog'), l.slice(-1500)); });
 await step('the release version installs and opens', async () => { adb('logcat', '-c'); adb('install', '-r', releaseApk); sh(`am start -n ${C}/.MainActivity`); await sleep(6000); ok(sh(`pidof ${C}`), 'not running'); ok(!adb('logcat', '-d', '-s', 'AndroidRuntime:E').includes('timelog'), 'crashed'); shot('8-release'); });
 finish();

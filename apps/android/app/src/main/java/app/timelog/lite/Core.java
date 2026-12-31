@@ -13,6 +13,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -231,7 +232,7 @@ final class Core {
                 api(c, "POST", "entries?on_conflict=id", clean.toString(), "resolution=merge-duplicates,return=minimal");
                 remove(c, "outbox", rows);
                 return true;
-            } catch (IOException | JSONException e) { return e instanceof Http && ((Http) e).status == 400; }   // signed out for good: the page says so
+            } catch (IOException | JSONException e) { Log.w("TimeLog", "send: " + e); return e instanceof Http && ((Http) e).status == 400; }   // signed out for good: the page says so
         }
     }
 
@@ -257,7 +258,7 @@ final class Core {
             }
             ed.putLong("serverAskedAt", at).putLong("serverYesAt", yes).commit();
             return asked;
-        } catch (IOException | JSONException e) { return null; }
+        } catch (IOException | JSONException e) { Log.w("TimeLog", "pull: " + e); return null; }
     }
 
     /** Tell the server a question was answered. */
