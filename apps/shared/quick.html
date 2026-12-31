@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Log</title>
+<style>
+  * { box-sizing:border-box; }
+  html { background:#111827; overflow:hidden; }
+  body { margin:0; padding:14px; font:16px/1.4 "Segoe UI", system-ui, sans-serif; color:#f3f4f6; }
+  input, button { font:inherit; color:inherit; background:#1f2937; border:1px solid #374151; border-radius:12px; }
+  input { flex:1; min-width:0; padding:12px 14px; }
+  input:focus { outline:2px solid #60a5fa; border-color:transparent; }
+  button { padding:0 18px; cursor:pointer; white-space:nowrap; }
+  button.primary { background:#60a5fa; color:#0b1220; border:none; font-weight:600; }
+  form { display:flex; gap:8px; }
+  #quick { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  #quick button { padding:6px 13px; border-radius:999px; font-size:14px; }
+  #q { display:none; margin-bottom:12px; }
+  body.asking #q { display:flex; gap:8px; align-items:flex-start; }
+  #q div { flex:1; min-width:0; }
+  #title { font-weight:600; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+  #sub { color:#9ca3af; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #q button { padding:7px 16px; }
+  #close { border:none; background:none; padding:4px 6px !important; color:#9ca3af; }
+  #yes, #ended { display:none; }
+</style></head>
+<body>
+<div id="q"><div><div id="title"></div><div id="sub"></div></div>
+  <button id="yes" class="primary">Yes</button><button id="ended">It ended</button><button id="close" aria-label="Close">&times;</button></div>
+<form id="f" autocomplete="off"><input id="t" placeholder="What are you doing now?" aria-label="What are you doing now?"><button class="primary" id="go">Log</button></form>
+<div id="quick"></div>
+<script>
+const { invoke } = window.__TAURI__.core, { listen, emitTo } = window.__TAURI__.event, $ = id => document.getElementById(id);
+let asking = null, n = 0, waiting = 0;
+const fit = () => invoke('quick_height', { h: Math.ceil(document.body.getBoundingClientRect().height) });
+function open(q) {
+  asking = q; document.body.classList.toggle('asking', !!q);
+  $('title').textContent = q ? q.title : ''; $('sub').textContent = q ? q.sub : '';
+  $('yes').style.display = q && q.yes ? 'block' : 'none'; $('ended').style.display = q && q.ended ? 'block' : 'none';
+  $('quick').style.display = q && q.button ? 'none' : ''; $('go').textContent = q && q.button || 'Log';
+  $('t').placeholder = q ? '' : 'What are you doing now?';
+  fit(); if (!q) $('t').focus();
+}
+listen('quick-open', ev => open(ev.payload));
+listen('buttons', ev => {
+  $('quick').replaceChildren(...ev.payload.map(x => { const b = document.createElement('button'); b.type = 'button'; b.textContent = x; b.onclick = () => send(x); return b; })); fit();
+});
+function send(text) {
+  if (!text || waiting) return;
+  const mine = waiting = ++n; emitTo('main', 'quick-log', { text, n: mine });
+  setTimeout(() => { if (waiting === mine) { waiting = 0; $('go').textContent = 'Try again'; } }, 2000);
+}
+listen('logged', ev => { if (ev.payload !== waiting) return; waiting = 0; $('t').value = ''; asking = null; invoke('quick_hide'); });
+const dismiss = () => { if (asking) emitTo('main', 'quick-dismissed'); asking = null; invoke('quick_hide'); };
+$('f').onsubmit = ev => { ev.preventDefault(); send($('t').value.trim()); };
+$('yes').onclick = () => emitTo('main', 'quick-yes');
+$('ended').onclick = () => emitTo('main', 'quick-ended');
+$('close').onclick = dismiss;
+window.addEventListener('keydown', ev => { if (ev.key === 'Escape') dismiss(); });
+window.addEventListener('blur', () => setTimeout(() => { if (!asking) invoke('quick_left'); }, 120));   // typed text is kept for next time
+new ResizeObserver(fit).observe(document.body);   // the box is narrower for a question, so the buttons can wrap
+emitTo('main', 'quick-hello'); fit();
+</script></body></html>
