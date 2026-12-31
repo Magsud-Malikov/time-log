@@ -64,6 +64,12 @@
   #tPick button, #tPick input { flex:1 1 0; min-width:0; max-width:72px; padding:10px 0; text-align:center; }
   #tPick input { appearance:textfield; -moz-appearance:textfield; }
   #tPick input::-webkit-inner-spin-button { display:none; }
+  #tAsk { display:none; gap:8px; width:100%; justify-content:center; }
+  #timer.asking #tAsk { display:flex; }
+  #timer.asking #tPick, #timer.asking #tNote, #timer.asking #tLeft, #timer.asking #tStop, #timer.asking #tSince { display:none; }
+  #timer.asking #tInfo { font-size:15px; color:var(--text); }
+  #tAsk button { padding:10px 14px; }
+  #tAsk input { min-width:0; padding:10px 8px; color-scheme:dark; }
   #tNote input { flex:1; min-width:0; padding:10px 12px; }
   #tNote button { padding:10px 16px; }
   #tStop { border:none; background:none; padding:2px 4px; font-size:18px; line-height:1; }
@@ -168,6 +174,11 @@
     <input id="tText" aria-labelledby="tInfo" enterkeyhint="done">
     <button class="primary" type="submit">Save</button>
   </form>
+  <form id="tAsk" autocomplete="off">
+    <button type="button" id="tYes">Yes</button>
+    <button type="submit" id="tNo">No, ended at</button>
+    <input type="time" id="tEndAt" required aria-label="When it ended">
+  </form>
   <div id="tItems"></div>
 </section>
 
@@ -243,7 +254,7 @@
 const KEY = 'timelog.entries.v1';
 // store = every entry incl. deleted tombstones: {id, ts, text, u (last change ms), del?, timer?, notes?, counts?, kind?}
 //   timer = {s: started (ms), m: minutes}; notes = [{s, e, m, t}], one per finished timer: what got done from s to e
-//   counts = [{s, e}]: Start count to End count on this task (e missing = still counting). That task is a session, and entries logged meanwhile sit inside it.
+//   counts = [{s, e}]: Start count to End count on this task (e missing = still counting; ok = last confirmed as still going). That task is a session, and entries logged meanwhile sit inside it.
 //   kind = what an entry inside a session was: note, done, distracted, unexpected or break (missing = guessed from its text)
 let store = load(), entries = [], sessionOf = new Map();   // sessionOf: id of an entry inside a session -> that session's entry
 store.forEach(e => { if (!e.u) e.u = e.ts; });
@@ -309,7 +320,7 @@ $('quick').addEventListener('click', ev => {
 });
 $('quickEdit').onchange = () => { localStorage.setItem(QUICK_KEY, $('quickEdit').value); renderQuick(); };
 
-/* ---------- Check-ins (push notifications every 30 min in work hours) ---------- */
+/* ---------- Check-ins (push notifications every hour in work hours) ---------- */
 const FN_URL = 'https://bvdzmqsfqmoatmgdhwfy.supabase.co/functions/v1/checkin';
 const VAPID_PUBLIC = 'BFF6OxwAZFWt3f-BMao12qmVehf_pSylMS4Md01MnYDDnfLvobWPOelYRayzglr8r8xcO2_LighjegFyH9jRgjQ';
 const CI_KEY = 'timelog.checkins', PENDING_KEY = 'timelog.pendingCheckin';
@@ -322,8 +333,10 @@ function pendingCheckin() { try { const p = JSON.parse(localStorage.getItem(PEND
 function takeCheckinParam() {
   const id = new URLSearchParams(location.search).get('checkin');
   if (id) { localStorage.setItem(PENDING_KEY, JSON.stringify({ id, at: Date.now() })); history.replaceState(null, '', location.pathname); }
-  if (id || pendingCheckin()) { document.body.classList.remove('open'); $('menuBtn').classList.remove('on'); $('text').focus(); }
+  if (new URLSearchParams(location.search).get('ask')) { history.replaceState(null, '', location.pathname); showAsk(); }
+  else if (id || pendingCheckin()) { document.body.classList.remove('open'); $('menuBtn').classList.remove('on'); $('text').focus(); }
 }
+function showAsk() { document.body.classList.remove('open'); $('menuBtn').classList.remove('on'); $('text').blur(); yesChecked = 0; scheduleSync(0); renderToday(); renderTimer(); }
 // A new entry makes any check-in still showing on this device out of date.
 async function closeCheckinNotes() {
   try { if ('serviceWorker' in navigator) (await (await navigator.serviceWorker.ready).getNotifications({ tag: 'checkin' })).forEach(n => n.close()); } catch {}
@@ -394,6 +407,36 @@ function clock(ms) {
 }
 const pastSpan = m => m === 60 ? 'hour' : m === 1 ? 'minute' : m % 60 === 0 ? m / 60 + ' hours' : m + ' minutes';
 function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
+/* A count running 3 hours since it started (or was last confirmed), or since before 04:00 today: ask if it is still going. */
+const LONG = 3 * 60 * MIN;
+let yesAt = 0, yesChecked = 0, endFor = null, endTouched = false;   // yesAt = the last Yes tapped on a notification, on any device
+async function checkYes() {
+  if (Date.now() - yesChecked < 60000) return;
+  const first = !yesChecked; yesChecked = Date.now();
+  if (syncCfg && navigator.onLine) try {
+    const rows = await api('checkins?select=answered_at&answer=eq.yes&order=answered_at.desc&limit=1');
+    if (rows && rows[0]) yesAt = Date.parse(rows[0].answered_at) || 0;
+  } catch {}
+  yesReady = true; if (first) renderTimer();
+}
+let yesReady = false;
+function longCount(e) {   // null, or { end: the likely end of the count }
+  const c = e && openCount(e), now = Date.now(), tEnd = e && e.timer ? e.timer.s + e.timer.m * MIN : 0;
+  if (!c || tEnd > now) return null;
+  const sure = Math.max(c.s, c.ok || 0, yesAt, ...doneNotes(e).map(n => n.e)), four = startOfDay(now) + 4 * 60 * MIN;
+  const nextDay = now >= four && sure < four;
+  if (!nextDay && now - sure < LONG) return null;
+  const seen = Math.max(sure, tEnd, ...entries.filter(x => sessionOf.get(x.id) === e && x.ts < (nextDay ? four : now)).map(x => x.ts));
+  return { end: nextDay ? seen : now };
+}
+// The time in the field, as the latest such moment up to now. Null if it is before the count started.
+function endChosen(e) {
+  const x = longCount(e), v = $('tEndAt').value; if (!x) return Date.now();
+  if (!v || v === hhmm(x.end)) return x.end;
+  const now = Date.now(), d = new Date(now), [h, m] = v.split(':').map(Number); d.setHours(h, m, 0, 0);
+  if (d.getTime() > now) d.setDate(d.getDate() - 1);
+  return d.getTime() > openCount(e).s ? d.getTime() : null;
+}
 let noteFor = null;   // which timer the note box belongs to
 function renderTimer() {
   const e = focusEntry(), t = e && e.timer, c = e && openCount(e), now = Date.now(), box = $('timer');
@@ -404,13 +447,21 @@ function renderTimer() {
   box.classList.toggle('over', over);
   box.style.setProperty('--p', t ? Math.min(1, Math.max(0, gone / (t.m * MIN))).toFixed(4) : 0);
   const last = entries[entries.length - 1], done = c ? null : justEnded();
+  let ask = longCount(e);
+  if (ask) { checkYes(); if (!yesReady) ask = null; }
+  box.classList.toggle('asking', !!ask);
+  if (ask) {
+    box.classList.remove('over');
+    const k = e.id + ':' + c.s; if (k !== endFor) { endFor = k; endTouched = false; }
+    if (!endTouched && $('tEndAt').value !== hhmm(ask.end)) $('tEndAt').value = hhmm(ask.end);
+  } else endFor = null;
   box.classList.toggle('counting', !!c);
   setText($('tTask'), done ? done.text : e ? e.text : '');
   // Session: its total time. Otherwise a stopwatch since the last log (or since the session ended).
   setText($('tTime'), !e ? '0:00' : clock(c ? countMs(e) : now - (done ? endOf(done) : e.ts)));
   setText($('tLeft'), !t ? '' : over ? `+${clock(-left)} over` : `${clock(Math.ceil(left / 1000) * 1000)} left`);
   $('tStart').disabled = !!c; $('tEnd').disabled = !c;
-  setText($('tInfo'), !t ? (done ? `Ended after ${dur(countMs(done))}` : '') : over ? `What have you done in the past ${pastSpan(t.m)}?` : `${Math.max(0, Math.floor(gone / MIN))} of ${t.m} min gone`);
+  setText($('tInfo'), ask ? 'Still working on it?' : !t ? (done ? `Ended after ${dur(countMs(done))}` : '') : over ? `What have you done in the past ${pastSpan(t.m)}?` : `${Math.max(0, Math.floor(gone / MIN))} of ${t.m} min gone`);
   setText($('tSince'), c && sessionOf.get(last.id) === e ? `Since last log ${clock(now - last.ts)}` : '');
   if (c) { const x = sessionItems(e); setHtml($('tItems'), sumHtml(x) + ordered(x.items, 'orderSide').map(itemHtml).join('')); }
   const key = t ? e.id + ':' + t.s : null;
@@ -437,13 +488,21 @@ $('tStart').onclick = () => {
   startSession(); save(); renderTimer(); renderToday();
 };
 $('tEnd').onclick = () => {
-  const now = Date.now(), text = $('tText').value.trim();
-  closeCheckinNotes();
+  const f = focusEntry(), text = $('tText').value.trim(), asking = $('timer').classList.contains('asking');
+  const now = asking ? endChosen(f) : Date.now();   // while it asks, End count uses the time in the field
+  if (now === null) return $('tEndAt').focus();
+  closeCheckinNotes(); if (asking) markAnswered(f.id, 'new');
   entries.filter(openCount).forEach(e => {
     if (e.timer && text && e === focusEntry()) e.notes = [...(e.notes || []), { s: e.timer.s, e: now, m: e.timer.m, t: text }];
     e.counts = e.counts.map(c => c.e ? c : { s: c.s, e: now }); e.timer = null; touch(e);
   });
   save(); renderTimer(); renderToday();
+};
+$('tAsk').addEventListener('submit', ev => { ev.preventDefault(); $('tEnd').onclick(); });
+$('tEndAt').oninput = () => { endTouched = true; };
+$('tYes').onclick = () => {
+  const e = focusEntry(); closeCheckinNotes(); markAnswered(e.id, 'yes');
+  changeTimer(x => { x.counts = x.counts.map(c => c.e ? c : { ...c, ok: Date.now() }); x.timer = null; });
 };
 function changeTimer(fn) {
   const e = focusEntry(); if (!e) return;
@@ -463,14 +522,14 @@ $('tNote').addEventListener('submit', ev => {
   const text = $('tText').value.trim(), e = focusEntry(); if (!text || !e || !e.timer) return;
   closeCheckinNotes();
   changeTimer(x => { x.notes = [...(x.notes || []), { s: x.timer.s, e: Date.now(), m: x.timer.m, t: text }]; x.timer = null; });
-  $('tText').blur(); markTimerAnswered(e.id);
+  $('tText').blur(); markAnswered(e.id, 'yes');
 });
-// The end-of-timer notification is stored as a check-in: writing the note answers it.
-async function markTimerAnswered(entryId) {
+// Questions about a count or its timer are stored as check-ins: answering in the app answers them.
+async function markAnswered(entryId, answer) {
   if (!syncCfg) return;
   try {
     const rows = await api(`checkins?select=id&entry_id=eq.${encodeURIComponent(entryId)}&answer=is.null&order=sent_at.desc&limit=1`);
-    if (rows && rows[0]) await callFn({ id: rows[0].id, answer: 'yes' });
+    if (rows && rows[0]) await callFn({ id: rows[0].id, answer });
   } catch {}
 }
 let audio = null;
@@ -620,6 +679,7 @@ function editHtml(e, tag = 'li') {
   return `<${tag} class="edit" data-id="${esc(e.id)}">
         <input type="text" class="et" value="${esc(e.text)}">
         <div class="row"><input type="datetime-local" class="ed" step="60" value="${localISO(e.ts).slice(0,16)}" style="flex:1">
+        ${isSession(e) && !openCount(e) ? `<input type="datetime-local" class="ee" step="60" aria-label="End" value="${localISO(endOf(e)).slice(0,16)}" style="flex:1">` : ''}
         <button class="primary" data-act="save">Save</button><button data-act="cancel">Cancel</button><button class="danger" data-act="del">Delete</button></div></${tag}>`;
 }
 
@@ -647,6 +707,8 @@ $('list').addEventListener('click', ev => {
     const t = li.querySelector('.et').value.trim(), d = new Date(li.querySelector('.ed').value).getTime();
     if (t) e.text = t;
     if (!isNaN(d)) e.ts = d + (e.ts % 60000);
+    const ee = li.querySelector('.ee'), c = ee && e.counts.find(x => x.e === endOf(e)), n = ee ? new Date(ee.value).getTime() : NaN;
+    if (n > c?.s && n <= Date.now() && ee.value !== ee.defaultValue) e.counts = e.counts.map(x => x === c ? { ...x, e: n } : x);   // the session's end
     touch(e); save(); viewDay = startOfDay(e.ts);
   } else if (act === 'del') {
     e.del = true; touch(e); save();
@@ -872,11 +934,12 @@ setInterval(renderTimer, 1000);
 applyTimer(); applyOrder(); renderTimer(); applyShowToday(); renderToday(); renderQuick(); renderCheckins(); takeCheckinParam();
 setTimeout(refreshPush, 3000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', ev => {
+  if (ev.data && ev.data.ask) showAsk();
   if (ev.data && ev.data.checkin) { localStorage.setItem(PENDING_KEY, JSON.stringify({ id: ev.data.checkin, at: Date.now() })); takeCheckinParam(); }
 });
 
 /* ---------- Self-update: load a newer published version once nothing would be interrupted ---------- */
-const APP_VERSION = 15;   // bump together with VERSION in sw.js
+const APP_VERSION = 16;   // bump together with VERSION in sw.js
 const TRIED_KEY = 'timelog.updateTried';
 let newVersion = 0, lastInput = Date.now();
 ['keydown', 'input', 'pointerdown', 'scroll'].forEach(t => window.addEventListener(t, () => { lastInput = Date.now(); }, { passive: true, capture: true }));
