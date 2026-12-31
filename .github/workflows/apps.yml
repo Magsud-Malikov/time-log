@@ -1,0 +1,17 @@
+# Builds and tests the Windows and Android apps. Never touches the published web app.
+name: apps
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['apps/**', '.github/workflows/apps.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - shell: bash
+        run: |
+          mkdir out; (cargo --version; node -v; ls "/c/Program Files (x86)/Microsoft/EdgeWebView/Application") | tee out/info.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: probe, path: out }
