@@ -22,7 +22,8 @@ const note = () => sh('dumpsys notification --noredact');
 let page;
 async function openPage() { sh(`am start -n ${P}/${C}.MainActivity`); const pid = await until('process', () => sh(`pidof ${P}`)); adb('forward', 'tcp:9333', `localabstract:webview_devtools_remote_${pid}`); page = await attach(9333, 'index.html'); await until('ready', () => page('typeof nativeDrain === "function"')); }
 
-adb('root'); await sleep(3000); adb('wait-for-device'); adb('reverse', 'tcp:9999', 'tcp:9999');
+const root = async () => { await until('adb root', () => { adb('root'); return true; }, 60000); await sleep(3000); adb('wait-for-device'); await until('shell', () => sh('id -u') === '0', 30000); };   // the connection drops for a moment
+await root(); adb('reverse', 'tcp:9999', 'tcp:9999');
 sh('settings put global auto_time 0; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; setprop persist.sys.timezone Europe/London');
 const T0 = Date.UTC(2027, 0, 4, 13, 0, 0); setClock(T0);   // a working Monday, 13:00 London: the test hours stay clear of lunch and dinner
 
@@ -75,7 +76,7 @@ await step('a finished timer asks what got done; the answer lands on the task', 
 await step('no crashes before the restart', () => { const l = adb('logcat', '-d', '-s', 'AndroidRuntime:E'); ok(!l.includes('timelog'), l.slice(-1500)); });
 await step('reminders survive a restart of the phone', async () => {
   setClock(Date.now()); await openPage(); await page(`logEntry('Before the restart')`); await sleep(1500);   // the emulator goes back to the real time when it restarts
-  adb('reboot'); await sleep(5000); adb('wait-for-device'); await until('boot', () => sh('getprop sys.boot_completed') === '1', 180000); adb('root'); await sleep(3000); adb('wait-for-device'); await until('alarm', () => sh('dumpsys alarm').split('\n').some(l => l.includes('Alarm{') && l.includes(P)) , 90000).catch(e => { throw new Error(e.message + ' ' + sh('date') + ' ' + sh('dumpsys alarm').split('\n').filter(l => l.includes('timelog')).slice(0, 5).join(' / ')); }); });
+  adb('reboot'); await sleep(5000); adb('wait-for-device'); await until('boot', () => sh('getprop sys.boot_completed') === '1', 180000); await root(); await until('alarm', () => sh('dumpsys alarm').split('\n').some(l => l.includes('Alarm{') && l.includes(P)) , 90000).catch(e => { throw new Error(e.message + ' ' + sh('date') + ' ' + sh('dumpsys alarm').split('\n').filter(l => l.includes('timelog')).slice(0, 5).join(' / ')); }); });
 if (failedCount()) console.log(adb('logcat', '-d', '-s', 'TimeLog').slice(-3000));
 await step('no crashes', () => { const l = adb('logcat', '-d', '-s', 'AndroidRuntime:E'); ok(!l.includes('timelog'), l.slice(-1500)); });
 await step('the release version installs and opens', async () => { adb('logcat', '-c'); adb('install', '-r', releaseApk); sh(`am start -n ${C}/.MainActivity`); await sleep(6000); ok(sh(`pidof ${C}`), 'not running'); ok(!adb('logcat', '-d', '-s', 'AndroidRuntime:E').includes('timelog'), 'crashed'); shot('8-release'); });
