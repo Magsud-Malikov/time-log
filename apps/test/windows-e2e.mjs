@@ -20,7 +20,7 @@ if (!page || !box) { shot('0-failed'); console.log(run('tasklist', [])); finish(
 await step('main window screenshot', async () => { await page(`logEntry('Planning the week'); syncNow()`); await sleep(1500); shot('1-main'); });
 await step('shortcut opens the box over another program', async () => {
   spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(2500); await until('notepad', () => { const f = ps('front'); if (!/Notepad/.test(f)) { ps('activate', 'Notepad'); throw new Error('front: ' + f); } return true; });
-  const r = ps('hotkey'); await sleep(400); shot('2-box'); ok(/^ms=/.test(r), r); return r;
+  const r = ps('hotkey'); await sleep(700); ok(ps('visible') === 'True', 'closed by itself; ' + r); shot('2-box'); ok(/^ms=/.test(r), r); return r;
 });
 await step('typing and Enter logs, the box goes away, the other program is back in front', async () => {
   ps('keys', 'Writing the outreach list{ENTER}');
@@ -42,7 +42,7 @@ await step('typing something else into a question logs it and answers it', async
   ps('hotkey'); ps('keys', 'Client call{ENTER}'); await until('entry', () => last()?.text === 'Client call'); await until('answer', () => db.answers.some(a => a.id === 'q2' && a.answer === 'new'));
 });
 await step('a finished timer asks what got done and saves it', async () => {
-  await page(`startTimer(1); changeTimer(e => { e.timer.s -= 61000; }); tick()`); await until('box', () => ps('visible') === 'True'); await sleep(400); shot('4-timer');
+  await page(`startTimer(1); changeTimer(e => { e.timer.s -= 61000; }); tick()`); await until('box', () => ps('visible') === 'True').catch(async e => { throw new Error(e.message + ' front=' + ps('front') + ' ' + await page(`(async () => JSON.stringify({ ask, question, ticking, now: Date.now(), focused: await me.isFocused(), vis: await me.isVisible(), main: nowState().main }))()`)); }); await sleep(400); shot('4-timer');
   ps('hotkey'); ps('keys', 'Agreed the scope{ENTER}'); await until('note', () => last()?.notes?.[0]?.t === 'Agreed the scope'); await page(`$('tEnd').onclick()`);
 });
 await step('logs without a connection and sends it afterwards', async () => {

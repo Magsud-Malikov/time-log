@@ -64,14 +64,27 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android, path: apps/test/out }
-  results:
-    needs: [windows, android]
+  results-windows:
+    needs: windows
     if: always()
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
       - uses: actions/download-artifact@v5
-        with: { path: got }
+        with: { path: got/windows, name: windows }
+      - run: |
+          cd got; for d in *; do tar czf $d.tgz $d; done
+          gh release view apps-preview -R $GITHUB_REPOSITORY >/dev/null 2>&1 || gh release create apps-preview -R $GITHUB_REPOSITORY --prerelease --target $GITHUB_SHA -t 'Apps preview (test builds)' -n 'Automatic test builds of the Windows and Android apps.'
+          gh release upload apps-preview -R $GITHUB_REPOSITORY --clobber *.tgz
+        env: { GH_TOKEN: '${{ github.token }}' }
+  results-android:
+    needs: android
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v5
+        with: { path: got/android, name: android }
       - run: |
           cd got; for d in *; do tar czf $d.tgz $d; done
           gh release view apps-preview -R $GITHUB_REPOSITORY >/dev/null 2>&1 || gh release create apps-preview -R $GITHUB_REPOSITORY --prerelease --target $GITHUB_SHA -t 'Apps preview (test builds)' -n 'Automatic test builds of the Windows and Android apps.'

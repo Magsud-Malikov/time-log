@@ -117,6 +117,11 @@ fn quick_hide(app: AppHandle) {
         ShowWindow(hwnd(&w), SW_HIDE);
     }
 }
+// The page also loses focus for a moment while the box opens, so hide only if another window is really in front.
+#[tauri::command]
+fn quick_left(app: AppHandle) {
+    if quick(&app).is_some_and(|w| unsafe { GetForegroundWindow() } != hwnd(&w)) { quick_hide(app) }
+}
 #[tauri::command]
 fn quick_ask(app: AppHandle, question: serde_json::Value) -> bool {
     if quick_visible(&app) && !app.state::<App>().quick.lock().unwrap().asking { return false; }
@@ -160,7 +165,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| open_main(app)))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
-        .invoke_handler(tauri::generate_handler![quick_hide, quick_ask, quick_height, show_main, get_settings, set_autostart, set_shortcut])
+        .invoke_handler(tauri::generate_handler![quick_hide, quick_left, quick_ask, quick_height, show_main, get_settings, set_autostart, set_shortcut])
         .setup(|app| {
             let h = app.handle().clone();
             let saved = std::fs::read_to_string(settings_file(&h)).ok().and_then(|s| serde_json::from_str::<Settings>(&s).ok());

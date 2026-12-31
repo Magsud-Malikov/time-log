@@ -54,6 +54,6 @@ $('yes').onclick = () => emitTo('main', 'quick-yes');
 $('ended').onclick = () => emitTo('main', 'quick-ended');
 $('close').onclick = dismiss;
 window.addEventListener('keydown', ev => { if (ev.key === 'Escape') dismiss(); });
-window.addEventListener('blur', () => { if (!asking) invoke('quick_hide'); });   // typed text is kept for next time
+window.addEventListener('blur', () => setTimeout(() => { if (!asking) invoke('quick_left'); }, 120));   // typed text is kept for next time
 emitTo('main', 'quick-hello'); fit();
 </script></body></html>
